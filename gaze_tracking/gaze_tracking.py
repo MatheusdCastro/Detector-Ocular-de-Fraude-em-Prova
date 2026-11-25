@@ -1,11 +1,28 @@
+import time
 from pathlib import Path
 
 import cv2
-import dlib
+import mediapipe as mp
+import numpy as np
+from mediapipe.tasks.python import BaseOptions, vision
 
-from .calibration import Calibration
-from .eye import Eye
-from .head_pose import LANDMARK_IDS, HeadPoseEstimator
+from .head_pose import LANDMARK_IDS, estimate_head_pose
+
+MODEL_PATH = Path(__file__).parent / "trained_models" / "face_landmarker.task"
+
+# Pontos da malha de 478 landmarks do MediaPipe (468 do rosto + 10 da íris).
+# "left"/"right" seguem a imagem (olho "left" = olho direito da pessoa), como no
+# código original baseado em dlib.
+IRIS_CENTER_LEFT = 468
+IRIS_CENTER_RIGHT = 473
+# Cantos do olho, ordenados da esquerda para a direita da imagem.
+EYE_CORNERS_LEFT = (33, 133)
+EYE_CORNERS_RIGHT = (362, 263)
+# Pálpebras superior e inferior.
+EYE_LIDS_LEFT = (159, 145)
+EYE_LIDS_RIGHT = (386, 374)
+EYE_CONTOUR_LEFT = [33, 246, 161, 160, 159, 158, 157, 173, 133, 155, 154, 153, 145, 144, 163, 7]
+EYE_CONTOUR_RIGHT = [362, 398, 384, 385, 386, 387, 388, 466, 263, 249, 390, 373, 374, 380, 381, 382]
 
 
 class GazeTracking:
@@ -13,6 +30,9 @@ class GazeTracking:
     This class tracks the user's gaze.
     It provides useful information like the position of the eyes
     and pupils and lets you know if the eyes are open or closed.
+
+    Usa o MediaPipe Face Landmarker, que detecta o rosto, os 468 landmarks e os
+    centros das íris num só modelo e continua funcionando com a cabeça virada.
     """
 
     # Limiares (em graus) para classificar a região do olhar. Valores iniciais,
@@ -21,76 +41,100 @@ class GazeTracking:
     VERTICAL_THRESHOLD_DEG = 10
     # Conversão aproximada do deslocamento da pupila (razão 0.5 = centro) em graus.
     EYE_DEGREES_PER_RATIO = 60
+    # Pontuação (0 a 1) do blendshape eyeBlink acima da qual o olho conta como fechado.
+    BLINK_THRESHOLD = 0.5
 
     def __init__(self):
         self.frame = None
-        self.eye_left = None
-        self.eye_right = None
-        self.landmarks = None
+        self.landmarks = None  # array (478, 3): x, y em pixels e z na escala de x
         self.head_pose = None
-        self.calibration = Calibration()
-        self._head_pose_estimator = HeadPoseEstimator()
+        self._blink_scores = None
+        self._last_timestamp_ms = -1
 
-        # _face_detector is used to detect faces
-        self._face_detector = dlib.get_frontal_face_detector()
+        options = vision.FaceLandmarkerOptions(
+            base_options=BaseOptions(model_asset_path=str(MODEL_PATH)),
+            running_mode=vision.RunningMode.VIDEO,
+            num_faces=1,
+            output_face_blendshapes=True,
+        )
+        self._landmarker = vision.FaceLandmarker.create_from_options(options)
 
-        # _predictor is used to get facial landmarks of a given face
-        model_path = Path(__file__).parent / "trained_models" / "shape_predictor_68_face_landmarks.dat"
-        self._predictor = dlib.shape_predictor(str(model_path))
+    def close(self):
+        """Releases the MediaPipe resources."""
+        self._landmarker.close()
 
     @property
     def pupils_located(self):
         """Check that the pupils have been located"""
-        try:
-            int(self.eye_left.pupil.x)
-            int(self.eye_left.pupil.y)
-            int(self.eye_right.pupil.x)
-            int(self.eye_right.pupil.y)
-            return True
-        except (AttributeError, TypeError):
-            return False
+        return self.landmarks is not None
 
     def _analyze(self):
-        """Detects the face and initializes Eye objects"""
-        frame = cv2.cvtColor(self.frame, cv2.COLOR_BGR2GRAY)
-        faces = self._face_detector(frame)
+        """Detects the face and extracts the landmarks"""
+        height, width = self.frame.shape[:2]
+        rgb = np.ascontiguousarray(cv2.cvtColor(self.frame, cv2.COLOR_BGR2RGB))
+        image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
 
-        try:
-            landmarks = self._predictor(frame, faces[0])
-            self.landmarks = landmarks
-            self.eye_left = Eye(frame, landmarks, 0, self.calibration)
-            self.eye_right = Eye(frame, landmarks, 1, self.calibration)
-            height, width = frame.shape[:2]
-            self.head_pose = self._head_pose_estimator.estimate(landmarks, (width, height))
+        # O modo VIDEO exige timestamps estritamente crescentes.
+        timestamp_ms = max(time.monotonic_ns() // 1_000_000, self._last_timestamp_ms + 1)
+        self._last_timestamp_ms = timestamp_ms
+        result = self._landmarker.detect_for_video(image, timestamp_ms)
 
-        except IndexError:
+        if not result.face_landmarks:
             self.landmarks = None
             self.head_pose = None
-            self.eye_left = None
-            self.eye_right = None
+            self._blink_scores = None
+            return
+
+        self.landmarks = np.array(
+            [(p.x * width, p.y * height, p.z * width) for p in result.face_landmarks[0]],
+            dtype=np.float64,
+        )
+        self.head_pose = estimate_head_pose(self.landmarks)
+
+        self._blink_scores = None
+        if result.face_blendshapes:
+            scores = {c.category_name: c.score for c in result.face_blendshapes[0]}
+            self._blink_scores = (scores.get("eyeBlinkLeft", 0.0), scores.get("eyeBlinkRight", 0.0))
 
     def refresh(self, frame):
         """Refreshes the frame and analyzes it.
 
         Arguments:
-            frame (numpy.ndarray): The frame to analyze
+            frame (numpy.ndarray): The frame to analyze (BGR)
         """
         self.frame = frame
         self._analyze()
 
     def pupil_left_coords(self):
-        """Returns the coordinates of the left pupil"""
+        """Returns the coordinates of the left pupil (left in the image)"""
         if self.pupils_located:
-            x = self.eye_left.origin[0] + self.eye_left.pupil.x
-            y = self.eye_left.origin[1] + self.eye_left.pupil.y
-            return (x, y)
+            x, y = self.landmarks[IRIS_CENTER_LEFT][:2]
+            return (int(round(x)), int(round(y)))
 
     def pupil_right_coords(self):
-        """Returns the coordinates of the right pupil"""
+        """Returns the coordinates of the right pupil (right in the image)"""
         if self.pupils_located:
-            x = self.eye_right.origin[0] + self.eye_right.pupil.x
-            y = self.eye_right.origin[1] + self.eye_right.pupil.y
-            return (x, y)
+            x, y = self.landmarks[IRIS_CENTER_RIGHT][:2]
+            return (int(round(x)), int(round(y)))
+
+    def _eye_ratios(self, iris, corners, lids):
+        """Position of the iris inside one eye as (horizontal, vertical), each
+        between 0 and 1. Measured along the eye axis (corner to corner) and its
+        perpendicular (lid to lid), so it stays valid when the head is tilted.
+        """
+        left, right = self.landmarks[corners[0]][:2], self.landmarks[corners[1]][:2]
+        top, bottom = self.landmarks[lids[0]][:2], self.landmarks[lids[1]][:2]
+        center = self.landmarks[iris][:2]
+
+        axis = right - left
+        horizontal = np.dot(center - left, axis) / np.dot(axis, axis)
+
+        normal = np.array([-axis[1], axis[0]])
+        if normal[1] < 0:  # garante que a normal aponte para baixo
+            normal = -normal
+        lid_span = np.dot(bottom - top, normal)
+        vertical = np.dot(center - top, normal) / lid_span if lid_span > 0 else 0.5
+        return float(horizontal), float(vertical)
 
     def horizontal_ratio(self):
         """Returns a number between 0.0 and 1.0 that indicates the
@@ -98,9 +142,9 @@ class GazeTracking:
         the center is 0.5 and the extreme left is 1.0
         """
         if self.pupils_located:
-            pupil_left = self.eye_left.pupil.x / (self.eye_left.center[0] * 2 - 10)
-            pupil_right = self.eye_right.pupil.x / (self.eye_right.center[0] * 2 - 10)
-            return (pupil_left + pupil_right) / 2
+            left, _ = self._eye_ratios(IRIS_CENTER_LEFT, EYE_CORNERS_LEFT, EYE_LIDS_LEFT)
+            right, _ = self._eye_ratios(IRIS_CENTER_RIGHT, EYE_CORNERS_RIGHT, EYE_LIDS_RIGHT)
+            return (left + right) / 2
 
     def vertical_ratio(self):
         """Returns a number between 0.0 and 1.0 that indicates the
@@ -108,9 +152,9 @@ class GazeTracking:
         the center is 0.5 and the extreme bottom is 1.0
         """
         if self.pupils_located:
-            pupil_left = self.eye_left.pupil.y / (self.eye_left.center[1] * 2 - 10)
-            pupil_right = self.eye_right.pupil.y / (self.eye_right.center[1] * 2 - 10)
-            return (pupil_left + pupil_right) / 2
+            _, left = self._eye_ratios(IRIS_CENTER_LEFT, EYE_CORNERS_LEFT, EYE_LIDS_LEFT)
+            _, right = self._eye_ratios(IRIS_CENTER_RIGHT, EYE_CORNERS_RIGHT, EYE_LIDS_RIGHT)
+            return (left + right) / 2
 
     def is_right(self):
         """Returns true if the user is looking to the right"""
@@ -129,9 +173,9 @@ class GazeTracking:
 
     def is_blinking(self):
         """Returns true if the user closes his eyes"""
-        if self.pupils_located:
-            blinking_ratio = (self.eye_left.blinking + self.eye_right.blinking) / 2
-            return blinking_ratio > 3.8
+        if self.pupils_located and self._blink_scores is not None:
+            return sum(self._blink_scores) / 2 > self.BLINK_THRESHOLD
+        return False
 
     def gaze_angles(self):
         """Returns (yaw, pitch) in degrees combining the head pose with the
@@ -176,23 +220,21 @@ class GazeTracking:
         """Returns the main frame with pupils highlighted"""
         frame = self.frame.copy()
 
-        if self.pupils_located:
-            color = (0, 255, 0)
-            x_left, y_left = self.pupil_left_coords()
-            x_right, y_right = self.pupil_right_coords()
-            cv2.line(frame, (x_left - 5, y_left), (x_left + 5, y_left), color)
-            cv2.line(frame, (x_left, y_left - 5), (x_left, y_left + 5), color)
-            cv2.line(frame, (x_right - 5, y_right), (x_right + 5, y_right), color)
-            cv2.line(frame, (x_right, y_right - 5), (x_right, y_right + 5), color)
+        if self.landmarks is None:
+            return frame
 
-        for eye in (self.eye_left, self.eye_right):
-            if eye is not None and eye.landmark_points is not None:
-                cv2.polylines(frame, [eye.landmark_points], True, (255, 200, 0), 1)
+        color = (0, 255, 0)
+        for x, y in (self.pupil_left_coords(), self.pupil_right_coords()):
+            cv2.line(frame, (x - 5, y), (x + 5, y), color)
+            cv2.line(frame, (x, y - 5), (x, y + 5), color)
 
-        if self.landmarks is not None:
-            # Landmarks usados na pose da cabeça (nariz, queixo, boca e cantos dos olhos)
-            for point_id in LANDMARK_IDS:
-                part = self.landmarks.part(point_id)
-                cv2.circle(frame, (part.x, part.y), 2, (0, 0, 255), -1)
+        for contour in (EYE_CONTOUR_LEFT, EYE_CONTOUR_RIGHT):
+            points = np.round(self.landmarks[contour][:, :2]).astype(np.int32)
+            cv2.polylines(frame, [points], True, (255, 200, 0), 1)
+
+        # Landmarks usados na pose da cabeça (testa, queixo e cantos externos dos olhos)
+        for point_id in LANDMARK_IDS:
+            x, y = np.round(self.landmarks[point_id][:2]).astype(int)
+            cv2.circle(frame, (int(x), int(y)), 2, (0, 0, 255), -1)
 
         return frame

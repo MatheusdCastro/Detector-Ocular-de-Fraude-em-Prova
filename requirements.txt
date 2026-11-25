@@ -1,4 +1,12 @@
+# O mediapipe declara dependência de opencv-contrib-python, que conflita com o
+# opencv-python-headless e com o Qt do PySide6. Por isso ele é instalado à parte:
+#   pip install -r requirements.txt
+#   pip install --no-deps mediapipe==1.2.3
 numpy==2.4.4
 opencv-python-headless==4.13.*
-dlib==20.0.*
 PySide6
+absl-py
+flatbuffers
+sounddevice
+matplotlib
+certifi

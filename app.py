@@ -25,7 +25,7 @@ class App(QWidget):
         super().__init__()
         self.setWindowTitle("Detector Ocular de Fraude em Prova")
 
-        self.gaze = None  # criado apenas ao ligar a câmera (carrega o modelo dlib)
+        self.gaze = None  # criado apenas ao ligar a câmera (carrega o modelo do MediaPipe)
         self.capture = None
         self.running = False
 
