@@ -7,6 +7,7 @@ import numpy as np
 from mediapipe.tasks.python import BaseOptions, vision
 
 from .head_pose import LANDMARK_IDS, estimate_head_pose
+from .smoothing import ExponentialSmoothing
 
 MODEL_PATH = Path(__file__).parent / "trained_models" / "face_landmarker.task"
 
@@ -43,6 +44,8 @@ class GazeTracking:
     EYE_DEGREES_PER_RATIO = 60
     # Pontuação (0 a 1) do blendshape eyeBlink acima da qual o olho conta como fechado.
     BLINK_THRESHOLD = 0.5
+    # Fator da suavização temporal (0 a 1): maior segue o sinal bruto de perto.
+    SMOOTHING_ALPHA = 0.4
 
     def __init__(self):
         self.frame = None
@@ -50,6 +53,12 @@ class GazeTracking:
         self.head_pose = None
         self._blink_scores = None
         self._last_timestamp_ms = -1
+
+        # Suavização temporal das pupilas e das razões do olhar
+        self._smooth_left = ExponentialSmoothing(alpha=self.SMOOTHING_ALPHA)
+        self._smooth_right = ExponentialSmoothing(alpha=self.SMOOTHING_ALPHA)
+        self._smooth_h = ExponentialSmoothing(alpha=self.SMOOTHING_ALPHA)
+        self._smooth_v = ExponentialSmoothing(alpha=self.SMOOTHING_ALPHA)
 
         options = vision.FaceLandmarkerOptions(
             base_options=BaseOptions(model_asset_path=str(MODEL_PATH)),
@@ -83,6 +92,8 @@ class GazeTracking:
             self.landmarks = None
             self.head_pose = None
             self._blink_scores = None
+            for smoother in (self._smooth_left, self._smooth_right, self._smooth_h, self._smooth_v):
+                smoother.reset()
             return
 
         self.landmarks = np.array(
@@ -90,6 +101,13 @@ class GazeTracking:
             dtype=np.float64,
         )
         self.head_pose = estimate_head_pose(self.landmarks)
+
+        self._smooth_left.update(tuple(self.landmarks[IRIS_CENTER_LEFT][:2]))
+        self._smooth_right.update(tuple(self.landmarks[IRIS_CENTER_RIGHT][:2]))
+        h_left, v_left = self._eye_ratios(IRIS_CENTER_LEFT, EYE_CORNERS_LEFT, EYE_LIDS_LEFT)
+        h_right, v_right = self._eye_ratios(IRIS_CENTER_RIGHT, EYE_CORNERS_RIGHT, EYE_LIDS_RIGHT)
+        self._smooth_h.update((h_left + h_right) / 2)
+        self._smooth_v.update((v_left + v_right) / 2)
 
         self._blink_scores = None
         if result.face_blendshapes:
@@ -108,13 +126,13 @@ class GazeTracking:
     def pupil_left_coords(self):
         """Returns the coordinates of the left pupil (left in the image)"""
         if self.pupils_located:
-            x, y = self.landmarks[IRIS_CENTER_LEFT][:2]
+            x, y = self._smooth_left.value
             return (int(round(x)), int(round(y)))
 
     def pupil_right_coords(self):
         """Returns the coordinates of the right pupil (right in the image)"""
         if self.pupils_located:
-            x, y = self.landmarks[IRIS_CENTER_RIGHT][:2]
+            x, y = self._smooth_right.value
             return (int(round(x)), int(round(y)))
 
     def _eye_ratios(self, iris, corners, lids):
@@ -137,24 +155,20 @@ class GazeTracking:
         return float(horizontal), float(vertical)
 
     def horizontal_ratio(self):
-        """Returns a number between 0.0 and 1.0 that indicates the
+        """Returns a smoothed number between 0.0 and 1.0 that indicates the
         horizontal direction of the gaze. The extreme right is 0.0,
         the center is 0.5 and the extreme left is 1.0
         """
         if self.pupils_located:
-            left, _ = self._eye_ratios(IRIS_CENTER_LEFT, EYE_CORNERS_LEFT, EYE_LIDS_LEFT)
-            right, _ = self._eye_ratios(IRIS_CENTER_RIGHT, EYE_CORNERS_RIGHT, EYE_LIDS_RIGHT)
-            return (left + right) / 2
+            return self._smooth_h.value
 
     def vertical_ratio(self):
-        """Returns a number between 0.0 and 1.0 that indicates the
+        """Returns a smoothed number between 0.0 and 1.0 that indicates the
         vertical direction of the gaze. The extreme top is 0.0,
         the center is 0.5 and the extreme bottom is 1.0
         """
         if self.pupils_located:
-            _, left = self._eye_ratios(IRIS_CENTER_LEFT, EYE_CORNERS_LEFT, EYE_LIDS_LEFT)
-            _, right = self._eye_ratios(IRIS_CENTER_RIGHT, EYE_CORNERS_RIGHT, EYE_LIDS_RIGHT)
-            return (left + right) / 2
+            return self._smooth_v.value
 
     def is_right(self):
         """Returns true if the user is looking to the right"""
