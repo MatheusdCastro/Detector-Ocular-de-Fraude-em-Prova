@@ -74,7 +74,7 @@ class SupervisorWindow(QWidget):
         )
 
         description = DIRECTION_LABELS.get(direction, "Direção indisponível")
-        tone = "notice" if direction == "not_detected" else "neutral"
+        tone = "notice" if direction in ("not_detected", "off_screen") else "neutral"
         self.direction_state.set_state(description, tone)
         if direction is not None and direction != self._direction:
             time = QTime.currentTime().toString("HH:mm:ss")

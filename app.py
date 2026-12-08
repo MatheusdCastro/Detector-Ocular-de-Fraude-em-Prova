@@ -1,4 +1,5 @@
 import sys
+import time
 
 import cv2
 from PySide6.QtCore import QTimer
@@ -18,6 +19,9 @@ from supervisor_client import SupervisorClient
 from supervisor_protocol import DIRECTION_LABELS, SUPERVISOR_URL
 
 CAMERA_INDEX = 0
+# Tempo contínuo olhando para fora da tela antes de publicar "off_screen".
+# Valor inicial provisório, a ajustar com testes reais.
+OFF_SCREEN_GRACE_S = 1.0
 FRAME_INTERVAL_MS = 15  # intervalo entre leituras da câmera (~60 fps no máximo)
 
 
@@ -25,6 +29,7 @@ class App(QWidget):
     def __init__(self):
         super().__init__()
 
+        self._off_screen_since = None  # início do período contínuo fora da tela
         self.gaze = None  # criado apenas ao ligar a câmera (carrega o modelo dlib)
         self.capture = None
         self.running = False
@@ -126,6 +131,7 @@ class App(QWidget):
         self.gaze_state.set_state("Aguardando câmera")
         self.camera_button.setText("Ligar câmera")
         self.supervisor.set_status(False)
+        self._off_screen_since = None
 
     def _update_frame(self):
         ok, frame = self.capture.read()
@@ -138,7 +144,7 @@ class App(QWidget):
         self.gaze.refresh(frame)
         annotated = self.gaze.annotated_frame()
         direction, description = self._gaze_status()
-        tone = "notice" if direction == "not_detected" else "neutral"
+        tone = "notice" if direction in ("not_detected", "off_screen") else "neutral"
         self.gaze_state.set_state(description, tone)
 
         height, width = annotated.shape[:2]
@@ -158,31 +164,47 @@ class App(QWidget):
 
     def _gaze_status(self):
         if self.gaze.is_blinking():
-            return "Piscando"
-        if not self.gaze.pupils_located:
-            return "Rosto/pupilas não detectados"
+            # Piscar não interrompe nem inicia um período fora da tela.
+            return "blinking", DIRECTION_LABELS["blinking"]
 
-        # Direção horizontal e vertical são independentes e combináveis
-        parts = []
-        if self.gaze.is_right():
-            parts.append("direita")
-        elif self.gaze.is_left():
-            parts.append("esquerda")
+        region = self.gaze.gaze_region()
+        if region is None:
+            self._off_screen_since = None
+            return "not_detected", DIRECTION_LABELS["not_detected"]
 
-        if self.gaze.is_up():
-            parts.append("cima")
-        elif self.gaze.is_down():
-            parts.append("baixo")
+        horizontal, vertical = region
+        parts = [self.REGION_LABELS[r] for r in (horizontal, vertical) if r != "center"]
+        where = " + ".join(parts) if parts else "centro"
 
-        if parts:
-            direction = "Olhando para " + " + ".join(parts)
-        else:
-            direction = "Olhando para o centro"
-
+        yaw, pitch = self.gaze.gaze_angles()
+        pose = self.gaze.head_pose
         h = self.gaze.horizontal_ratio()
         v = self.gaze.vertical_ratio()
         conf = self.gaze.pupil_confidence()
-        return f"{direction}  (H: {h:.2f} | V: {v:.2f} | Confiança: {conf:.0%})"
+        metrics = (
+            f"olhar: {yaw:+.0f}° / {pitch:+.0f}° | cabeça: {pose.yaw:+.0f}° / {pose.pitch:+.0f}°"
+            f" | H: {h:.2f} | V: {v:.2f} | Confiança: {conf:.0%}"
+        )
+
+        if not self.gaze.screen_calibrated:
+            # Sem calibração de tela os limiares não representam a tela:
+            # mantém só a direção horizontal, sem afirmar dentro/fora.
+            self._off_screen_since = None
+            return horizontal, f"Olhando para: {where}  (sem calibração de tela | {metrics})"
+
+        if self.gaze.on_screen():
+            self._off_screen_since = None
+            return "on_screen", f"Olhando para a tela  ({metrics})"
+
+        now = time.monotonic()
+        if self._off_screen_since is None:
+            self._off_screen_since = now
+        away = now - self._off_screen_since
+        description = f"Fora da tela: {where}  ({away:.1f}s | {metrics})"
+        if away >= OFF_SCREEN_GRACE_S:
+            return "off_screen", description
+        # Ainda dentro da tolerância: continua publicado como dentro da tela.
+        return "on_screen", description
 
     # ----------------------------------------------------------- calibração
     def start_screen_calibration(self):
@@ -201,6 +223,12 @@ class App(QWidget):
             self.capture = capture
             self._cal_opened_camera = True
 
+        # Zera a calibração anterior: os ângulos coletados descontam o offset
+        # vigente e contaminariam o novo. Se cancelar, o snapshot é restaurado.
+        self._prior_gaze_calibration = self.gaze.screen_calibration()
+        self.gaze.reset_screen_calibration()
+        self._off_screen_since = None
+
         # Pausar o loop principal durante a calibração
         self._cal_was_running = self.running
         self.running = False
@@ -218,12 +246,10 @@ class App(QWidget):
     def _on_calibration_done(self, data):
         """Aplica os resultados da calibração ao GazeTracking."""
         if data is not None:
-            # Aplicar offsets do centro (corrige o ponto zero)
-            self.gaze._yaw_offset = data["offsets"]["yaw"]
-            self.gaze._pitch_offset = data["offsets"]["pitch"]
-            # Aplicar limiares calibrados
-            self.gaze.HORIZONTAL_THRESHOLD_DEG = data["thresholds"]["horizontal"]
-            self.gaze.VERTICAL_THRESHOLD_DEG = data["thresholds"]["vertical"]
+            # Offsets do centro (corrige o ponto zero) e limiares das bordas da tela
+            self.gaze.apply_screen_calibration(
+                data["offsets"], data["thresholds"], data["pupil_limits"]
+            )
 
             acc = data["verificacao"]["acuracia"]
             self.calibration_state.set_state(f"Aplicada · cobertura {acc:.0%}", "positive")
@@ -235,8 +261,16 @@ class App(QWidget):
                 "Borda horizontal: {:.1f}°\n"
                 "Borda vertical: {:.1f}°"
             ).format(acc, h_t, v_t)
+            if data["pupil_limits"] is None:
+                msg += "\n\nPupila: poucas detecções, mantidos os limites padrão"
+            else:
+                ret = data["pupil_retencao"]
+                msg += "\n\nPupila: limites calibrados"
+                if ret is not None:
+                    msg += f" (retenção {ret:.0%})"
             QMessageBox.information(self, "Calibração", msg)
         else:
+            self.gaze.restore_screen_calibration(self._prior_gaze_calibration)
             self.calibration_state.set_state(
                 self._prior_calibration_text, self._prior_calibration_tone
             )

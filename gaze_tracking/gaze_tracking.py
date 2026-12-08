@@ -35,6 +35,7 @@ class GazeTracking:
         # Offsets de calibração (zerados até a calibração de tela ser feita)
         self._yaw_offset = 0.0
         self._pitch_offset = 0.0
+        self.screen_calibrated = False
 
         # _face_detector is used to detect faces
         self._face_detector = dlib.get_frontal_face_detector()
@@ -206,6 +207,60 @@ class GazeTracking:
         eye_pitch = (0.5 - self.vertical_ratio()) * self.EYE_DEGREES_PER_RATIO
         return (self.head_pose.yaw + eye_yaw - self._yaw_offset,
                 self.head_pose.pitch + eye_pitch - self._pitch_offset)
+
+    def screen_calibration(self):
+        """Snapshot da calibração de tela atual (para restaurar se cancelada)."""
+        return {
+            "yaw_offset": self._yaw_offset,
+            "pitch_offset": self._pitch_offset,
+            "horizontal": self.HORIZONTAL_THRESHOLD_DEG,
+            "vertical": self.VERTICAL_THRESHOLD_DEG,
+            "calibrated": self.screen_calibrated,
+            "pupil_limits": self.calibration.pupil_limits,
+        }
+
+    def restore_screen_calibration(self, state):
+        """Restaura um snapshot gerado por screen_calibration()."""
+        self._yaw_offset = state["yaw_offset"]
+        self._pitch_offset = state["pitch_offset"]
+        self.HORIZONTAL_THRESHOLD_DEG = state["horizontal"]
+        self.VERTICAL_THRESHOLD_DEG = state["vertical"]
+        self.screen_calibrated = state["calibrated"]
+        self.calibration.pupil_limits = state.get("pupil_limits")
+
+    def reset_screen_calibration(self):
+        """Volta offsets e limiares aos padrões. Deve ser chamado antes de uma
+        nova calibração de tela: os ângulos coletados já descontam o offset
+        vigente, então um offset antigo contaminaria o novo."""
+        cls = type(self)
+        self.restore_screen_calibration({
+            "yaw_offset": 0.0,
+            "pitch_offset": 0.0,
+            "horizontal": cls.HORIZONTAL_THRESHOLD_DEG,
+            "vertical": cls.VERTICAL_THRESHOLD_DEG,
+            "calibrated": False,
+            "pupil_limits": None,
+        })
+
+    def apply_screen_calibration(self, offsets, thresholds, pupil_limits=None):
+        """Aplica o resultado da calibração de tela (offsets e limiares em graus)."""
+        self.restore_screen_calibration({
+            "yaw_offset": offsets["yaw"],
+            "pitch_offset": offsets["pitch"],
+            "horizontal": thresholds["horizontal"],
+            "vertical": thresholds["vertical"],
+            "calibrated": True,
+            "pupil_limits": pupil_limits,
+        })
+
+    def on_screen(self):
+        """True se o olhar está dentro da área calibrada, False se está fora,
+        None se não foi possível determinar. Só tem significado de "tela" depois
+        da calibração de tela (veja screen_calibrated)."""
+        region = self.gaze_region()
+        if region is None:
+            return None
+        return region == ("center", "center")
 
     def gaze_region(self):
         """Returns the region being looked at as (horizontal, vertical), where
