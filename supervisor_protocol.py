@@ -10,6 +10,8 @@ DIRECTION_LABELS = {
     "left": "Olhando para a esquerda",
     "right": "Olhando para a direita",
     "center": "Olhando para o centro",
+    "on_screen": "Olhando para a tela",
+    "off_screen": "Olhando para fora da tela",
     "blinking": "Piscando",
     "not_detected": "Rosto/pupilas não detectados",
 }

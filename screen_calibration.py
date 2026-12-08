@@ -45,6 +45,18 @@ BOTTOM_TARGETS = ("baixo", "inf esq", "inf dir")
 
 
 
+# ── limites da pupila calibrados ───────────────────────────────────────────
+# VALORES PROVISÓRIOS: a ajustar com testes reais (veja a análise de percentis).
+# Os limites são derivados de percentis de area_ratio/circularity coletados nos
+# frames de captura, com uma folga relativa para não rejeitar frames só um pouco
+# piores que os da calibração.
+PUPIL_PERCENTILE_LOW = 5     # piso: percentil baixo de area_ratio e circularity
+PUPIL_PERCENTILE_HIGH = 95   # teto: percentil alto de area_ratio
+PUPIL_MARGIN = 0.20          # folga relativa aplicada além dos percentis
+# Mínimo de detecções válidas (somando os dois olhos) para confiar nos limites;
+# abaixo disso mantém os padrões de Pupil.
+PUPIL_MIN_VALID_SAMPLES = 30
+
 # ── fases e duração (segundos) ──────────────────────────────────────────────
 PHASES = ("preparo", "captura", "verificacao")
 PHASE_DURATIONS = (2.0, 3.0, 2.0)
@@ -136,13 +148,61 @@ class CalibrationOverlay(QWidget):
             if not self.gaze.is_blinking():
                 angles = self.gaze.gaze_angles()
                 if angles is not None:
-                    sample = {"yaw": angles[0], "pitch": angles[1]}
+                    sample = {
+                        "yaw": angles[0],
+                        "pitch": angles[1],
+                        "pupil": self._pupil_stats(),
+                    }
                     if phase == "captura":
                         self.samples[target].append(sample)
                     else:
                         self.reserved[target].append(sample)
 
         self.update()
+
+    def _pupil_stats(self):
+        """(area_ratio, circularity) de cada olho com pupila válida neste frame.
+        A coleta usa os limites vigentes (padrões de Pupil, pois a calibração de
+        tela zera os limites anteriores), o que mantém a posição da pupila igual
+        à usada depois em execução. Por isso os limites calibrados só podem se
+        afastar dos padrões pela folga PUPIL_MARGIN."""
+        stats = []
+        for eye in (self.gaze.eye_left, self.gaze.eye_right):
+            pupil = eye.pupil if eye is not None else None
+            if pupil is not None and pupil.valid:
+                stats.append((pupil.area_ratio, pupil.circularity))
+        return stats
+
+    def _compute_pupil_limits(self):
+        """Limites de área e circularidade a partir dos frames de captura.
+        Retorna None se houver poucas detecções válidas."""
+        stats = [st for lst in self.samples.values() for s in lst for st in s["pupil"]]
+        if len(stats) < PUPIL_MIN_VALID_SAMPLES:
+            return None
+
+        areas = np.array([a for a, _ in stats])
+        circs = np.array([c for _, c in stats])
+        low, high = PUPIL_PERCENTILE_LOW, PUPIL_PERCENTILE_HIGH
+        return {
+            "min_area": max(0.0, float(np.percentile(areas, low)) * (1 - PUPIL_MARGIN)),
+            "max_area": min(1.0, float(np.percentile(areas, high)) * (1 + PUPIL_MARGIN)),
+            "lim_circ": max(0.0, float(np.percentile(circs, low)) * (1 - PUPIL_MARGIN)),
+            "ideal_area": float(np.median(areas)),
+        }
+
+    def _verify_pupil(self, limits):
+        """Fração das detecções dos frames de verificação que os limites
+        calibrados mantêm como válidas. None se não houver limites ou dados."""
+        if limits is None:
+            return None
+        stats = [st for lst in self.reserved.values() for s in lst for st in s["pupil"]]
+        if not stats:
+            return None
+        kept = sum(
+            1 for a, c in stats
+            if limits["min_area"] <= a <= limits["max_area"] and c >= limits["lim_circ"]
+        )
+        return float(kept / len(stats))
 
     def _advance(self):
         """Avança para a próxima fase ou próximo alvo."""
@@ -193,6 +253,7 @@ class CalibrationOverlay(QWidget):
         v_thresh = max(2.0, float(np.mean(v_dists)) + MARGIN_DEG)
 
         verificacao = self._verify(center_yaw, center_pitch, h_thresh, v_thresh)
+        pupil_limits = self._compute_pupil_limits()
 
         self.calibration_data = {
             "medias": medias,
@@ -200,6 +261,8 @@ class CalibrationOverlay(QWidget):
             "thresholds": {"horizontal": h_thresh, "vertical": v_thresh},
             "amostras": {n: len(s) for n, s in self.samples.items()},
             "verificacao": verificacao,
+            "pupil_limits": pupil_limits,
+            "pupil_retencao": self._verify_pupil(pupil_limits),
         }
         self.mode = "result"
         self.update()
