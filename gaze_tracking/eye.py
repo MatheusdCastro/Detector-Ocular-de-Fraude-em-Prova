@@ -130,13 +130,11 @@ class Eye:
         self.blinking = self._blinking_ratio(landmarks, points)
         self._isolate(original_frame, landmarks, points)
 
-        if not calibration.is_complete():
-            calibration.evaluate(self.frame, side)
+        # Calibração contínua: todo frame com o olho aberto atualiza o limiar,
+        # para acompanhar mudanças de iluminação ao longo da prova.
+        eye_closed = self.blinking is None or self.blinking > calibration.BLINKING_RATIO
+        calibration.evaluate(self.frame, side, eye_closed)
 
         threshold = calibration.threshold(side)
 
-        # Máscara do polígono do olho no sistema de coordenadas do recorte
-        eye_mask = np.zeros(self.frame.shape[:2], np.uint8)
-        cv2.fillPoly(eye_mask, [self.landmark_points - np.array(self.origin)], 255)
-
-        self.pupil = Pupil(self.frame, threshold, eye_mask)
+        self.pupil = Pupil(self.frame, threshold, calibration.pupil_limits)
