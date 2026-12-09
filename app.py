@@ -2,13 +2,14 @@ import sys
 import time
 
 import cv2
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QLabel,
     QLineEdit,
     QMessageBox,
+    QVBoxLayout,
     QWidget,
 )
 
@@ -48,12 +49,18 @@ class App(QWidget):
     # ------------------------------------------------------------------ UI
     def _build_ui(self):
         self.workspace = Workspace(self, "Monitoramento", "Participante")
-        camera, self.video_label = video_card("Prévia da câmera", "Câmera desligada")
+        self.camera_card, self.video_label = video_card("Prévia da câmera", "Câmera desligada")
+        self.monitor_summary = QLabel()
+        self.monitor_summary.setObjectName("examMeta")
+        self.monitor_summary.setTextFormat(Qt.TextFormat.PlainText)
+        self.monitor_summary.setWordWrap(True)
+        self.monitor_summary.hide()
+        self.camera_card.body.insertWidget(1, self.monitor_summary)
         self.camera_button = action("Ligar câmera", "camera", primary=True)
         self.camera_button.clicked.connect(self.toggle_camera)
-        camera.body.addWidget(self.camera_button)
+        self.camera_card.body.addWidget(self.camera_button)
 
-        monitor = Card("Estado do monitoramento", "eye")
+        self.monitor_card = Card("Estado do monitoramento", "eye")
         self.camera_state = State("Câmera", "Desligada", "camera")
         self.calibration_state = State("Calibração", "Não realizada", "target")
         self.gaze_state = State("Direção do olhar", "Aguardando câmera", "eye")
@@ -63,7 +70,7 @@ class App(QWidget):
         self.connection_label = self.connection_state.value
         for state in (self.camera_state, self.calibration_state, self.gaze_state,
                       self.connection_state):
-            monitor.body.addWidget(state)
+            self.monitor_card.body.addWidget(state)
 
         self.calibrate_button = action("Calibrar tela", "target")
         self.calibrate_button.clicked.connect(self.start_screen_calibration)
@@ -79,24 +86,107 @@ class App(QWidget):
             self.connection_state.layout().addWidget(control)
 
         self.exam = ExamCard(self.supervisor)
-        monitor.body.insertWidget(0, self.exam)
-        monitor.body.addStretch()
-        self.workspace.set_panels(camera, monitor)
+        self.exam_sidebar = QWidget(self)
+        sidebar = QVBoxLayout(self.exam_sidebar)
+        sidebar.setContentsMargins(0, 0, 0, 0)
+        sidebar.setSpacing(12)
+        sidebar.addWidget(self.exam.exam_mode_notice)
+        sidebar.addWidget(self.exam.exam_tools)
+        self.exam_sidebar.hide()
+        self.exam.stage_changed.connect(self._update_exam_layout)
+        self.exam.question_changed.connect(self._schedule_question_scroll)
+        self.exam.tools_button.clicked.connect(self._reveal_exam_tools)
+        self.workspace.column_layout_changed.connect(self._update_exam_tools_layout)
+        self._exam_layout_active = False
+        self.monitor_card.body.insertWidget(1, self.exam)
+        self.monitor_card.body.addStretch()
+        self.workspace.set_panels(self.camera_card, self.monitor_card)
+        self._place_connection_controls()
+
+    def _update_exam_layout(self):
+        phase = self.exam.phase
+        active = phase in ("released", "received", "started", "submitted")
+        if self._exam_layout_active != active:
+            self._exam_layout_active = active
+            self.video_label.set_compact(active)
+            self.monitor_summary.setVisible(active)
+            self.gaze_state.setVisible(not active)
+            if active:
+                self._update_monitor_summary()
+                self.workspace.set_panels(self.exam, self.exam_sidebar, weights=(3, 1), align_top=True)
+                self.exam_sidebar.layout().addWidget(self.camera_card)
+                self.exam_sidebar.layout().addWidget(self.monitor_card)
+                self.exam_sidebar.show()
+            else:
+                self.monitor_card.body.insertWidget(1, self.exam)
+                self.workspace.set_panels(self.camera_card, self.monitor_card)
+                self.exam_sidebar.hide()
+
+        self.workspace.page_title.setText({
+            "released": "Preparação da avaliação",
+            "received": "Preparação da avaliação",
+            "started": "Avaliação em andamento",
+            "submitted": "Resultado da avaliação",
+        }.get(phase, "Monitoramento"))
+        self._place_connection_controls()
+        self.workspace.verticalScrollBar().setValue(0)
+
+    def _schedule_question_scroll(self):
+        QTimer.singleShot(0, self, self._reveal_question)
+
+    def _reveal_question(self):
+        if self.exam.question_number.isVisible() and self.exam.question_number.isEnabled():
+            self.exam.question_number.setFocus()
+            self.workspace.ensureWidgetVisible(self.exam.question_number, 0, 12)
+
+    def _update_exam_tools_layout(self, wide):
+        self.exam.tools_button.setVisible(not wide)
+
+    def _reveal_exam_tools(self):
+        self.exam.question_buttons[self.exam.current_question].setFocus()
+        self.workspace.ensureWidgetVisible(self.exam.submit_button, 0, 12)
+
+    def _place_connection_controls(self):
+        if self.supervisor.is_connected():
+            layout = self.monitor_card.body
+            index = layout.count() - 1
+        elif self._exam_layout_active:
+            layout, index = self.exam.body, 2
+        else:
+            layout, index = self.camera_card.body, 1
+        if layout.indexOf(self.connection_state) == -1:
+            layout.insertWidget(index, self.connection_state)
+            self.connection_state.show()
+
+    def _reveal_connection(self):
+        if not self.supervisor.is_connected():
+            self.workspace.ensureWidgetVisible(self.connection_button, 0, 12)
+
+    def _update_monitor_summary(self):
+        if self._exam_layout_active:
+            self.monitor_summary.setText(
+                f"{self.connection_state.value.text()}\n"
+                f"Câmera · {self.camera_state.value.text()}\n"
+                f"Calibração · {self.calibration_state.value.text()}"
+            )
 
     def _toggle_supervisor_connection(self):
         self.supervisor.toggle_connection(self.supervisor_address.text())
 
     def _update_supervisor_connection(self, connecting_or_connected, message):
         self.supervisor_address.setReadOnly(connecting_or_connected)
-        self.connection_button.setText(
-            "Desconectar" if connecting_or_connected else "Conectar"
-        )
+        connection_action = "Reconectar" if self._exam_layout_active else "Conectar"
+        self.connection_button.setText("Desconectar" if connecting_or_connected else connection_action)
         tone = "neutral"
         if connecting_or_connected:
             tone = "positive" if message == "Conectado ao supervisor." else "progress"
         elif message.startswith(("Erro", "Endereço")):
             tone = "notice"
         self.connection_state.set_state(message, tone)
+        self._place_connection_controls()
+        if not connecting_or_connected and self._exam_layout_active:
+            QTimer.singleShot(0, self, self._reveal_connection)
+        self._update_monitor_summary()
 
     # -------------------------------------------------------------- câmera
     def toggle_camera(self):
@@ -110,6 +200,7 @@ class App(QWidget):
         if not capture.isOpened():
             capture.release()
             self.camera_state.set_state("Câmera indisponível", "notice")
+            self._update_monitor_summary()
             QMessageBox.critical(self, "Erro", "Não foi possível acessar a câmera.")
             return
 
@@ -144,6 +235,7 @@ class App(QWidget):
         if not ok:
             self.stop_camera()
             self.camera_state.set_state("Falha de leitura", "notice")
+            self._update_monitor_summary()
             QMessageBox.critical(self, "Erro", "Falha ao ler imagem da câmera.")
             return
 
@@ -215,6 +307,7 @@ class App(QWidget):
     # ----------------------------------------------------------- calibração
     def _update_exam_monitoring(self):
         self.exam.set_monitoring(self.running and self._calibration == "ready")
+        self._update_monitor_summary()
 
     def start_screen_calibration(self):
         """Abre a tela de calibração fullscreen com pontos de referência."""

@@ -1,0 +1,39 @@
+{
+  "id": "logica-01",
+  "title": "Avaliação de raciocínio lógico",
+  "answer_key": {"q1": "c", "q2": "b", "q3": "b"},
+  "questions": [
+    {
+      "id": "q1",
+      "type": "single_choice",
+      "prompt": "A sequência começa com 2, 6, 12 e 20. As diferenças entre termos consecutivos são números pares em ordem crescente. Qual é o próximo termo?",
+      "options": [
+        {"id": "a", "text": "24"},
+        {"id": "b", "text": "28"},
+        {"id": "c", "text": "30"},
+        {"id": "d", "text": "32"}
+      ]
+    },
+    {
+      "id": "q2",
+      "type": "single_choice",
+      "prompt": "Ana, Bruno e Carla chegaram em horários diferentes. Ana chegou antes de Bruno, e Carla chegou depois de Bruno. Quem chegou em segundo lugar?",
+      "options": [
+        {"id": "a", "text": "Ana"},
+        {"id": "b", "text": "Bruno"},
+        {"id": "c", "text": "Carla"}
+      ]
+    },
+    {
+      "id": "q3",
+      "type": "single_choice",
+      "prompt": "Uma caixa contém apenas bolas azuis e vermelhas. Há 18 bolas no total e o dobro de bolas vermelhas em relação às azuis. Quantas bolas azuis há na caixa?",
+      "options": [
+        {"id": "a", "text": "4"},
+        {"id": "b", "text": "6"},
+        {"id": "c", "text": "9"},
+        {"id": "d", "text": "12"}
+      ]
+    }
+  ]
+}

@@ -18,7 +18,12 @@ abra dois terminais na pasta do projeto.
 As duas janelas rodam no mesmo computador. O supervisor atende um usuário por
 vez em `ws://127.0.0.1:8765`. A câmera local funciona sem o supervisor e pode
 ser ligada antes de conectar. Se a conexão falhar, verifique se o servidor foi
-iniciado e clique em **Conectar** novamente.
+iniciado. Durante a avaliação, use **Reconectar** junto do aviso da pausa.
+
+Para demonstrar a avaliação sem câmera ou calibração, inicie o supervisor com
+`OCULAR_EXAM_DEV_MODE=1 python supervisor.py` e execute `python app.py` em outro
+terminal. As interfaces identificam a sessão de teste e a conexão continua
+obrigatória.
 
 ## Avaliação simulada
 
@@ -30,7 +35,11 @@ local para corrigir a entrega. Cada questão vale o mesmo. O participante é
 aprovado somente se acertar **mais de 50%** da prova, antes de arredondar o
 percentual exibido.
 
-Durante a prova, uma desconexão, uma falha de câmera ou uma recalibração pausa
-a avaliação. Para retomar, restabeleça o monitoramento com as mesmas janelas
-abertas. As respostas ficam em memória. Para liberar outra tentativa, reinicie
-o servidor pelo painel e conecte o participante novamente.
+Durante a prova, uma desconexão pausa a avaliação. No modo normal, uma falha de
+câmera ou uma recalibração também pausa a interação. Para retomar, restabeleça
+as condições da tentativa com as mesmas janelas abertas. As respostas ficam em
+memória.
+
+Após uma entrega confirmada, clique em **Preparar nova tentativa** no supervisor
+para limpar o resultado e o histórico da sessão, preservando a conexão. Use
+**Liberar prova** quando estiver pronto para iniciar a próxima tentativa.
