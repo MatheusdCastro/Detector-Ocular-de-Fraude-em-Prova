@@ -12,25 +12,30 @@ from supervisor_protocol import (
     decode_message,
     decode_status,
     encode_message,
+    public_exam,
     valid_answers,
     valid_exam,
 )
+
+EXAM_PATH = Path(__file__).with_name("exam_questions.json")
 
 
 class SupervisorServer(QObject):
     connection_changed = Signal(bool, bool, str)
     status_received = Signal(bool, object, str)
     exam_changed = Signal(str, bool)
+    exam_progress_changed = Signal(int, int, bool)
     result_changed = Signal(object)
     frame_received = Signal(QByteArray)
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, exam_dev_mode=False):
         super().__init__(parent)
         self._server = QWebSocketServer(
             "Supervisor", QWebSocketServer.SslMode.NonSecureMode, self
         )
         self._server.newConnection.connect(self._accept_connections)
         self._client = None
+        self._exam_dev_mode = exam_dev_mode
         self._ready = False
         self._attempt = None
         self._attached = False
@@ -56,8 +61,7 @@ class SupervisorServer(QObject):
             self._client = None
             client.close(QWebSocketProtocol.CloseCode.CloseCodeGoingAway, "Servidor parado.")
             client.deleteLater()
-        self._attempt = None
-        self.result_changed.emit(None)
+        self._clear_exam()
         self._reset_participant()
         self.connection_changed.emit(False, False, "Servidor parado")
 
@@ -93,8 +97,18 @@ class SupervisorServer(QObject):
         self._attached = False
         self._update_exam()
 
+    def _monitoring_permits_exam(self):
+        return self._exam_dev_mode or self._ready
+
+    def _can_resend_release(self):
+        return self._attempt is not None and self._attempt["state"] == "released" and not self._attached
+
     def _can_release(self):
-        return self._client is not None and self._ready and self._attempt is None
+        return (
+            self._client is not None
+            and self._monitoring_permits_exam()
+            and (self._attempt is None or self._can_resend_release())
+        )
 
     def _update_exam(self):
         attempt = self._attempt
@@ -102,7 +116,9 @@ class SupervisorServer(QObject):
             label = "Pronta para liberar" if self._can_release() else "Aguardando preparação"
         elif attempt["state"] == "submitted":
             label = "Entregue"
-        elif not self._ready or not self._attached:
+        elif self._can_resend_release() and self._can_release():
+            label = "Liberação não confirmada · pode reenviar"
+        elif not self._attached or not self._monitoring_permits_exam():
             label = "Pausada" if attempt["state"] == "started" else "Liberada · aguardando participante"
         else:
             label = {
@@ -115,13 +131,36 @@ class SupervisorServer(QObject):
     def _send(self, message_type, **fields):
         return self._client.sendTextMessage(encode_message(message_type, **fields)) > 0
 
+    def _send_release(self, attempt_id, exam):
+        release = {"attempt_id": attempt_id, "exam": exam}
+        if self._exam_dev_mode:
+            release["exam_dev_mode"] = True
+        if not self._send("exam_released", **release):
+            self.exam_changed.emit("Falha ao enviar a prova", self._can_release())
+            return False
+        self._attached = True
+        return True
+
+    def _clear_exam(self):
+        self._attempt = None
+        self._attached = False
+        self.result_changed.emit(None)
+        self.exam_progress_changed.emit(0, 0, False)
+
+    def prepare_next_exam(self):
+        if self._attempt is not None and self._attempt["state"] == "submitted":
+            self._clear_exam()
+            self._update_exam()
+
     def release_exam(self):
         if not self._can_release():
             return
+        if self._attempt is not None:
+            if self._send_release(self._attempt["id"], self._attempt["exam"]):
+                self._update_exam()
+            return
         try:
-            exam = json.loads(Path(__file__).with_name("exam_questions.json").read_text(
-                encoding="utf-8"
-            ))
+            exam = json.loads(EXAM_PATH.read_text(encoding="utf-8"))
         except (OSError, ValueError, RecursionError):
             self.exam_changed.emit("Erro ao ler o arquivo de questões", True)
             return
@@ -129,24 +168,25 @@ class SupervisorServer(QObject):
             self.exam_changed.emit("Arquivo de questões inválido", True)
             return
 
-        answer_key = exam.pop("answer_key", None)
+        answer_key = exam.get("answer_key")
         if not valid_answers(exam, answer_key):
             self.exam_changed.emit("Gabarito inválido", True)
             return
 
         attempt_id = uuid4().hex
-        if not self._send("exam_released", attempt_id=attempt_id, exam=exam):
-            self.exam_changed.emit("Falha ao enviar a prova", self._can_release())
+        exam = public_exam(exam)
+        if not self._send_release(attempt_id, exam):
             return
         self._attempt = {
             "id": attempt_id,
             "exam": exam,
             "answer_key": answer_key,
             "state": "released",
+            "answered_count": 0,
             "answers": None,
             "result": None,
         }
-        self._attached = True
+        self.exam_progress_changed.emit(0, len(exam["questions"]), False)
         self._update_exam()
 
     @Slot(str)
@@ -176,13 +216,18 @@ class SupervisorServer(QObject):
             self._attached = True
         elif not self._attached:
             return
-        elif kind == "exam_received" and attempt["state"] == "released":
-            attempt["state"] = "received"
-        elif kind == "exam_started" and self._ready and attempt["state"] == "received":
-            attempt["state"] = "started"
+        elif kind == "exam_received":
+            if attempt["state"] == "released":
+                attempt["state"] = "received"
+        elif kind == "exam_started":
+            if attempt["state"] == "received" and self._monitoring_permits_exam():
+                attempt["state"] = "started"
+        elif kind == "exam_progress":
+            self._receive_exam_progress(attempt, message.get("answered"))
+            return
         elif kind == "exam_submitted":
             if (
-                attempt["state"] == "started" and self._ready
+                attempt["state"] == "started" and self._monitoring_permits_exam()
                 and valid_answers(attempt["exam"], message.get("answers"))
             ):
                 attempt["answers"] = message["answers"]
@@ -193,13 +238,24 @@ class SupervisorServer(QObject):
                 }
                 attempt["result"] = result
                 attempt["state"] = "submitted"
+                attempt["answered_count"] = result["total"]
+                self.exam_progress_changed.emit(result["total"], result["total"], True)
                 self.result_changed.emit(result)
         else:
-            if kind != "exam_started":
-                return
+            return
 
         if attempt["state"] == "submitted":
             self._send("exam_submission_ack", attempt_id=attempt_id, result=attempt["result"])
         else:
             self._send("exam_state", attempt_id=attempt_id, state=attempt["state"])
         self._update_exam()
+
+    def _receive_exam_progress(self, attempt, answered):
+        total = len(attempt["exam"]["questions"])
+        if (
+            attempt["state"] == "started" and self._monitoring_permits_exam()
+            and type(answered) is int and 0 <= answered <= total
+            and answered != attempt["answered_count"]
+        ):
+            attempt["answered_count"] = answered
+            self.exam_progress_changed.emit(answered, total, False)

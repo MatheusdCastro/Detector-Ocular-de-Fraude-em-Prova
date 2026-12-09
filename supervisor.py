@@ -1,11 +1,17 @@
+import os
 import sys
 
-from PySide6.QtCore import QTime
+from PySide6.QtCore import QTime, Qt
 from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import QApplication, QListWidget, QWidget
+from PySide6.QtWidgets import QApplication, QLabel, QListWidget, QProgressBar, QVBoxLayout, QWidget
 
-from ocular_ui import Card, State, Workspace, action, heading, video_card
-from supervisor_protocol import CALIBRATION_STATES, DIRECTION_LABELS, format_exam_result
+from ocular_ui import Card, State, Workspace, action, answer_counts, heading, video_card
+from supervisor_protocol import (
+    CALIBRATION_STATES,
+    DIRECTION_LABELS,
+    EXAM_DEV_MODE_NOTICE,
+    format_exam_result,
+)
 from supervisor_server import SupervisorServer
 
 
@@ -18,38 +24,66 @@ class SupervisorWindow(QWidget):
         self._camera_active = False
         self._direction = None
 
-        self.server = SupervisorServer(self)
+        exam_dev_mode = os.environ.get("OCULAR_EXAM_DEV_MODE") == "1"
+        self.server = SupervisorServer(self, exam_dev_mode=exam_dev_mode)
         self.server.connection_changed.connect(self._update_connection)
         self.server.status_received.connect(self._update_status)
         self.server.frame_received.connect(self._show_frame)
         self.server.exam_changed.connect(self._update_exam)
+        self.server.exam_progress_changed.connect(self._update_exam_progress)
         self.server.result_changed.connect(self._update_result)
 
-        self._build_ui()
+        self._build_ui(exam_dev_mode)
 
-    def _build_ui(self):
+    def _build_ui(self, exam_dev_mode):
         self.workspace = Workspace(self, "Painel de supervisão", "Supervisor")
         video, self.video_label = video_card("Transmissão do participante", "Sem vídeo")
+        self.video_summary = QLabel()
+        self.video_summary.setObjectName("examMeta")
+        self.video_summary.setTextFormat(Qt.TextFormat.PlainText)
+        self.video_summary.setWordWrap(True)
+        video.body.insertWidget(1, self.video_summary)
+        self.workspace.column_layout_changed.connect(self._update_video_layout)
         self.server_button = action("Iniciar servidor", "connection", primary=True)
         self.server_button.clicked.connect(self.server.toggle_server)
         video.body.addWidget(self.server_button)
 
-        events = Card("Monitoramento e eventos", "history")
+        assessment = Card("Avaliação", "history")
+        events = Card("Monitoramento e eventos", "eye")
         self.connection_state = State("Conexão", "Servidor parado", "connection")
         self.connection_label = self.connection_state.value
         self.camera_state = State("Câmera do participante", "Indisponível", "camera")
         self.direction_state = State("Direção do olhar", "Indisponível", "eye")
         self.calibration_state = State("Calibração do participante", "Indisponível", "target")
-        self.exam_state = State("Avaliação", "Aguardando preparação", "history")
+        self.exam_state = State("Situação da prova", "Aguardando preparação", "history")
+        self.exam_mode_notice = State("Sessão de teste", EXAM_DEV_MODE_NOTICE, "history")
+        self.exam_mode_notice.setVisible(exam_dev_mode)
         self.release_button = action("Liberar prova", "connection", primary=True)
         self.release_button.setEnabled(False)
         self.release_button.clicked.connect(self.server.release_exam)
         self.exam_state.layout().addWidget(self.release_button)
-        self.result_state = State("Resultado final", "", "target")
+        self.prepare_button = action("Preparar nova tentativa", "history")
+        self.prepare_button.setToolTip("Limpa o resultado e os eventos da tentativa concluída.")
+        self.prepare_button.clicked.connect(self.server.prepare_next_exam)
+        self.prepare_button.hide()
+        self.exam_state.layout().addWidget(self.prepare_button)
+        self.exam_counts = QLabel()
+        self.exam_counts.setWordWrap(True)
+        self.exam_counts.setObjectName("examMeta")
+        self.exam_progress = QProgressBar()
+        self.exam_progress.setAccessibleName("Percentual de questões respondidas")
+        self.exam_progress.setFormat("%p%")
+        self.delivery_state = State("Entrega", "", "connection")
+        self.result_state = State("Resultado acadêmico", "", "target")
         self.result_state.hide()
+        for widget in (
+            self.exam_state, self.exam_counts, self.exam_progress,
+            self.exam_mode_notice, self.delivery_state, self.result_state,
+        ):
+            assessment.body.addWidget(widget)
         for state in (
             self.connection_state, self.camera_state, self.calibration_state,
-            self.direction_state, self.exam_state, self.result_state,
+            self.direction_state,
         ):
             events.body.addWidget(state)
 
@@ -58,7 +92,25 @@ class SupervisorWindow(QWidget):
         self.history.setAccessibleName("Histórico de eventos")
         self.history.setMinimumHeight(120)
         events.body.addWidget(self.history, 1)
-        self.workspace.set_panels(video, events)
+        self._update_exam_progress(0, 0, False)
+        side = QWidget()
+        side_layout = QVBoxLayout(side)
+        side_layout.setContentsMargins(0, 0, 0, 0)
+        side_layout.setSpacing(12)
+        side_layout.addWidget(assessment)
+        side_layout.addWidget(events)
+        self.workspace.set_panels(video, side, align_top=True)
+        self._update_video_summary()
+
+    def _update_video_layout(self, wide):
+        self.video_label.set_compact(not wide, maximum_height=165)
+
+    def _update_video_summary(self):
+        self.video_summary.setText(
+            f"{self.connection_state.value.text()}\n"
+            f"Câmera · {self.camera_state.value.text()}  |  Calibração · {self.calibration_state.value.text()}\n"
+            f"Olhar · {self.direction_state.value.text()}"
+        )
 
     def _update_connection(self, listening, connected, message):
         tone = "positive" if connected else "progress" if listening else "neutral"
@@ -75,10 +127,34 @@ class SupervisorWindow(QWidget):
             "Aguardando estado" if connected else "Indisponível",
             "progress" if connected else "neutral",
         )
+        self._update_video_summary()
 
     def _update_exam(self, label, can_release):
-        self.exam_state.set_state(label, "positive" if can_release or label == "Entregue" else "neutral")
+        retry = label.startswith("Liberação não confirmada")
+        if retry or label.startswith(("Erro", "Falha")) or label.endswith("inválido") or label == "Pausada":
+            tone = "notice"
+        else:
+            tone = "positive" if can_release or label == "Entregue" else "neutral"
+        self.exam_state.set_state(label, tone)
+        self.release_button.setText("Reenviar prova" if retry else "Liberar prova")
+        self.release_button.setVisible(can_release or label == "Aguardando preparação")
         self.release_button.setEnabled(can_release)
+        self.prepare_button.setVisible(label == "Entregue")
+
+    def _update_exam_progress(self, answered, total, submitted):
+        if total == 0:
+            self.history.clear()
+            self._direction = None
+        self.exam_counts.setVisible(total > 0)
+        self.exam_progress.setVisible(total > 0)
+        self.delivery_state.setVisible(total > 0)
+        self.exam_counts.setText(f"Total de questões: {total}\n{answer_counts(answered, total)}")
+        self.exam_progress.setRange(0, total)
+        self.exam_progress.setValue(answered)
+        self.delivery_state.set_state(
+            "Confirmada" if submitted else "Aguardando entrega",
+            "positive" if submitted else "neutral",
+        )
 
     def _update_result(self, result):
         label = format_exam_result(result)
@@ -110,6 +186,7 @@ class SupervisorWindow(QWidget):
                 self.history.takeItem(0)
             self.history.scrollToBottom()
         self._direction = direction
+        self._update_video_summary()
 
     def _show_frame(self, jpeg):
         if not self._camera_active:

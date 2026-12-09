@@ -1,6 +1,6 @@
 """Shared Qt widgets and visual styles for the Ocular desktop windows."""
 
-from PySide6.QtCore import QRectF, QSize, Qt
+from PySide6.QtCore import QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QBoxLayout,
@@ -23,6 +23,11 @@ QLabel#brand { font-size: 20px; font-weight: 700; }
 QLabel#role, QLabel#sectionLabel { color: #a1b2c8; font-size: 12px; }
 QLabel#pageTitle { font-size: 30px; font-weight: 700; }
 QLabel#sectionTitle { font-size: 17px; font-weight: 700; }
+QLabel#examTitle { font-size: 24px; font-weight: 700; }
+QLabel#examPrompt { font-size: 19px; font-weight: 600; }
+QLabel#examMeta { color: #b7c9df; font-size: 13px; }
+QLabel#examQuestionNumber { color: #b7c9df; font-size: 13px; border: 1px solid transparent; }
+QLabel#examQuestionNumber:focus { border-color: #92bfff; border-radius: 4px; }
 QLabel#stateValue { font-size: 14px; font-weight: 600; }
 QLabel#stateValue[tone="positive"] { color: #75dfbf; }
 QLabel#stateValue[tone="progress"] { color: #92bfff; }
@@ -40,7 +45,21 @@ QPushButton:pressed { background: #24344b; }
 QPushButton[primary="true"] { background: #225cbd; border-color: #3776d4; }
 QPushButton[primary="true"]:hover { background: #286bd6; }
 QPushButton[primary="true"]:pressed { background: #1c4e9e; }
+QPushButton:disabled { background: #1c2838; color: #9aa9bd; border-color: #344257; }
 QPushButton:focus, QLineEdit:focus, QListWidget:focus { border: 1px solid #92bfff; }
+QPushButton#examOption { text-align: left; background: #202e41; }
+QPushButton#examOption:hover { background: #293e59; }
+QPushButton#examOption:checked { background: #203e56; border: 2px solid #75dfbf; }
+QPushButton#examOption:checked QLabel { color: #d7fff0; font-weight: 600; }
+QPushButton#examOption:focus { border: 2px solid #92bfff; }
+QPushButton#examOption:disabled { background: #1c2838; }
+QPushButton#examNav { padding: 2px; }
+QPushButton#examNav[answered="true"] { color: #8fedcd; background: #1e3e3f; }
+QPushButton#examNav:checked { border: 2px solid #92bfff; }
+QProgressBar { background: #121d2c; border: 1px solid #3c506d; border-radius: 7px;
+    text-align: center; min-height: 18px; }
+QProgressBar::chunk { background: #225cbd; border-radius: 6px; }
+QMessageBox { background: #192536; }
 QLineEdit, QListWidget {
     background: #121d2c; border: 1px solid #384b65; border-radius: 8px;
     padding: 8px; selection-background-color: #225cbd;
@@ -94,6 +113,7 @@ def heading(text, style, symbol=None):
     label.setObjectName(style)
     if symbol is None:
         return label
+    label.setWordWrap(True)
     row = QWidget()
     layout = QHBoxLayout(row)
     layout.setContentsMargins(0, 0, 0, 0)
@@ -109,6 +129,12 @@ def action(text, symbol, *, primary=False):
     button = QPushButton(QIcon(icon(symbol, "#eaf0f8", 17)), text)
     button.setProperty("primary", primary)
     return button
+
+
+def answer_counts(answered, total):
+    pending = total - answered
+    return (f"{answered} {'respondida' if answered == 1 else 'respondidas'} · "
+            f"{pending} {'pendente' if pending == 1 else 'pendentes'}")
 
 
 class Card(QFrame):
@@ -153,10 +179,16 @@ class VideoLabel(QLabel):
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setMinimumHeight(300)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
+        self._normal_maximum_height = self.maximumHeight()
         self._source = QPixmap()
 
     def sizeHint(self):
-        return QSize(640, 420)
+        return QSize(640, min(420, self.maximumHeight()))
+
+    def set_compact(self, compact, *, maximum_height=128):
+        self.setMinimumHeight(96 if compact else 300)
+        self.setMaximumHeight(maximum_height if compact else self._normal_maximum_height)
+        self.updateGeometry()
 
     def setText(self, text):
         self._source = QPixmap()
@@ -192,6 +224,8 @@ def video_card(title, placeholder):
 
 
 class Workspace(QScrollArea):
+    column_layout_changed = Signal(bool)
+
     def __init__(self, window, title, role):
         super().__init__()
         window.setObjectName("ocular")
@@ -218,18 +252,34 @@ class Workspace(QScrollArea):
         header.addStretch()
         header.addWidget(heading(role, "role"))
         body.addLayout(header)
-        body.addWidget(heading(title, "pageTitle"))
+        self.page_title = heading(title, "pageTitle")
+        self.page_title.setWordWrap(True)
+        body.addWidget(self.page_title)
         self.panels = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self.panels.setSpacing(16)
         body.addLayout(self.panels, 1)
+        self._weights = (3, 2)
         self.setWidget(content)
 
-    def set_panels(self, main, side):
-        self.panels.addWidget(main, 3)
-        self.panels.addWidget(side, 2)
+    def set_panels(self, main, side, *, weights=(3, 2), align_top=False):
+        while self.panels.count():
+            self.panels.takeAt(0)
+        self._weights = weights
+        alignment = Qt.AlignmentFlag.AlignTop if align_top else Qt.AlignmentFlag(0)
+        self.panels.addWidget(main, alignment=alignment)
+        self.panels.addWidget(side, alignment=alignment)
+        self._arrange_panels()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        direction = (QBoxLayout.Direction.LeftToRight if event.size().width() >= 800
-                     else QBoxLayout.Direction.TopToBottom)
+        self._arrange_panels()
+
+    def _arrange_panels(self):
+        wide = self.viewport().width() >= 800
+        direction = QBoxLayout.Direction.LeftToRight if wide else QBoxLayout.Direction.TopToBottom
+        changed = direction != self.panels.direction()
         self.panels.setDirection(direction)
+        for index, weight in enumerate(self._weights[:self.panels.count()]):
+            self.panels.setStretch(index, weight if wide else 0)
+        if changed:
+            self.column_layout_changed.emit(wide)

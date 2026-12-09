@@ -5,6 +5,8 @@ SUPERVISOR_HOST = "127.0.0.1"
 SUPERVISOR_PORT = 8765
 SUPERVISOR_URL = f"ws://{SUPERVISOR_HOST}:{SUPERVISOR_PORT}"
 VIDEO_SIZE = (640, 480)
+EXAM_DEV_MODE_NOTICE = "Modo de desenvolvimento · monitoramento não obrigatório"
+EXAM_PASS_RULE = "Aprovação com mais de 50% de acertos"
 
 DIRECTION_LABELS = {
     "left": "Olhando para a esquerda",
@@ -95,6 +97,26 @@ def valid_answers(exam, answers):
         for question in questions
     )
 
+
+def public_exam(exam):
+    """Copy only fields that belong in the participant's question payload."""
+    public = {key: exam[key] for key in ("id", "title")}
+    for key in ("description", "instructions"):
+        if isinstance(exam.get(key), str):
+            public[key] = exam[key]
+    public["questions"] = [
+        {
+            "id": question["id"],
+            "type": question["type"],
+            "prompt": question["prompt"],
+            "options": [
+                {"id": option["id"], "text": option["text"]}
+                for option in question["options"]
+            ],
+        }
+        for question in exam["questions"]
+    ]
+    return public
 
 
 def format_exam_result(result):

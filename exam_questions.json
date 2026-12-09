@@ -1,38 +1,399 @@
 {
-  "id": "logica-01",
-  "title": "Avaliação de raciocínio lógico",
-  "answer_key": {"q1": "c", "q2": "b", "q3": "b"},
+  "id": "pdi-vc-01",
+  "title": "Processamento Digital de Imagens e Visão Computacional",
+  "description": "Avaliação sobre fundamentos de imagens digitais, técnicas de processamento e aplicações de visão computacional.",
+  "instructions": "Escolha uma alternativa por questão. Use a navegação para revisar e alterar suas respostas antes da entrega. Responda a todas as questões para concluir.",
+  "answer_key": {
+    "pdi-01": "c",
+    "pdi-02": "a",
+    "pdi-03": "d",
+    "pdi-04": "b",
+    "pdi-05": "b",
+    "pdi-06": "d",
+    "pdi-07": "a",
+    "pdi-08": "c",
+    "pdi-09": "d",
+    "pdi-10": "c",
+    "pdi-11": "b",
+    "pdi-12": "a",
+    "pdi-13": "d",
+    "pdi-14": "b",
+    "pdi-15": "a"
+  },
   "questions": [
     {
-      "id": "q1",
+      "id": "pdi-01",
       "type": "single_choice",
-      "prompt": "A sequência começa com 2, 6, 12 e 20. As diferenças entre termos consecutivos são números pares em ordem crescente. Qual é o próximo termo?",
+      "topic": "Representação de imagens digitais",
+      "difficulty": "básica",
+      "prompt": "Uma imagem monocromática é armazenada como uma matriz com altura H e largura W. O que representa cada elemento da matriz?",
       "options": [
-        {"id": "a", "text": "24"},
-        {"id": "b", "text": "28"},
-        {"id": "c", "text": "30"},
-        {"id": "d", "text": "32"}
+        {
+          "id": "a",
+          "text": "A posição do pixel em um sistema de coordenadas contínuas."
+        },
+        {
+          "id": "b",
+          "text": "A intensidade média de toda a linha à qual o pixel pertence."
+        },
+        {
+          "id": "c",
+          "text": "O valor de intensidade amostrado naquela posição da imagem."
+        },
+        {
+          "id": "d",
+          "text": "O número de níveis de cinza disponíveis em todo o arquivo."
+        }
       ]
     },
     {
-      "id": "q2",
+      "id": "pdi-02",
       "type": "single_choice",
-      "prompt": "Ana, Bruno e Carla chegaram em horários diferentes. Ana chegou antes de Bruno, e Carla chegou depois de Bruno. Quem chegou em segundo lugar?",
+      "topic": "Pixels e resolução",
+      "difficulty": "intermediária",
+      "prompt": "Uma imagem de 1.920 × 1.080 pixels é redimensionada para 960 × 540 pixels. Qual fração da quantidade original de pixels permanece?",
       "options": [
-        {"id": "a", "text": "Ana"},
-        {"id": "b", "text": "Bruno"},
-        {"id": "c", "text": "Carla"}
+        {
+          "id": "a",
+          "text": "Um quarto, pois cada dimensão foi reduzida pela metade."
+        },
+        {
+          "id": "b",
+          "text": "Metade, pois largura e altura foram reduzidas na mesma proporção."
+        },
+        {
+          "id": "c",
+          "text": "A mesma quantidade, pois a razão entre largura e altura foi preservada."
+        },
+        {
+          "id": "d",
+          "text": "Um oitavo, pois o redimensionamento também reduz a profundidade de bits."
+        }
       ]
     },
     {
-      "id": "q3",
+      "id": "pdi-03",
       "type": "single_choice",
-      "prompt": "Uma caixa contém apenas bolas azuis e vermelhas. Há 18 bolas no total e o dobro de bolas vermelhas em relação às azuis. Quantas bolas azuis há na caixa?",
+      "topic": "Amostragem e quantização",
+      "difficulty": "intermediária",
+      "prompt": "Na conversão de uma imagem contínua em uma matriz digital, como a amostragem e a quantização se distinguem?",
       "options": [
-        {"id": "a", "text": "4"},
-        {"id": "b", "text": "6"},
-        {"id": "c", "text": "9"},
-        {"id": "d", "text": "12"}
+        {
+          "id": "a",
+          "text": "A amostragem define a profundidade de bits e a quantização escolhe as posições."
+        },
+        {
+          "id": "b",
+          "text": "A amostragem transforma cores em níveis de cinza e a quantização define a resolução espacial."
+        },
+        {
+          "id": "c",
+          "text": "Ambas definem posições espaciais, em eixos diferentes da imagem."
+        },
+        {
+          "id": "d",
+          "text": "A amostragem discretiza as posições espaciais e a quantização discretiza os valores medidos."
+        }
+      ]
+    },
+    {
+      "id": "pdi-04",
+      "type": "single_choice",
+      "topic": "Espaços de cores",
+      "difficulty": "básica",
+      "prompt": "Ao segmentar uma bola vermelha em HSV, qual componente descreve mais diretamente a tonalidade que distingue o vermelho do verde?",
+      "options": [
+        {
+          "id": "a",
+          "text": "S, que representa a saturação."
+        },
+        {
+          "id": "b",
+          "text": "H, que representa a matiz."
+        },
+        {
+          "id": "c",
+          "text": "V, que representa o valor."
+        },
+        {
+          "id": "d",
+          "text": "A média de S e V, que representa a luminosidade."
+        }
+      ]
+    },
+    {
+      "id": "pdi-05",
+      "type": "single_choice",
+      "topic": "Histogramas",
+      "difficulty": "intermediária",
+      "prompt": "Duas imagens em tons de cinza contêm os mesmos valores de pixels com as mesmas frequências. Qual afirmação é necessariamente verdadeira?",
+      "options": [
+        {
+          "id": "a",
+          "text": "As bordas aparecem nas mesmas posições nas duas imagens."
+        },
+        {
+          "id": "b",
+          "text": "Os histogramas de intensidades das duas imagens são iguais."
+        },
+        {
+          "id": "c",
+          "text": "As regiões claras das duas imagens têm a mesma forma."
+        },
+        {
+          "id": "d",
+          "text": "A média de cada linha é igual à da linha correspondente."
+        }
+      ]
+    },
+    {
+      "id": "pdi-06",
+      "type": "single_choice",
+      "topic": "Equalização de histograma",
+      "difficulty": "intermediária",
+      "prompt": "Uma imagem em tons de cinza concentra a maior parte dos pixels numa faixa estreita de intensidades. Qual operação descreve a equalização global de histograma?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Substituir cada intensidade pela média das intensidades na sua vizinhança."
+        },
+        {
+          "id": "b",
+          "text": "Somar a mesma constante a todos os pixels até deslocar o pico do histograma."
+        },
+        {
+          "id": "c",
+          "text": "Mapear os níveis linearmente usando apenas as intensidades mínima e máxima."
+        },
+        {
+          "id": "d",
+          "text": "Remapear as intensidades a partir da distribuição acumulada para redistribuir os níveis ocupados."
+        }
+      ]
+    },
+    {
+      "id": "pdi-07",
+      "type": "single_choice",
+      "topic": "Filtros espaciais",
+      "difficulty": "intermediária",
+      "prompt": "Um filtro espacial de média 3 × 3, com pesos iguais, é aplicado longe das bordas da imagem. Como se calcula a saída em um pixel?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Usa-se a média aritmética do pixel central e de seus oito vizinhos."
+        },
+        {
+          "id": "b",
+          "text": "Escolhe-se o valor que ocupa a posição central na lista ordenada das nove intensidades."
+        },
+        {
+          "id": "c",
+          "text": "Calcula-se a diferença entre a média dos vizinhos e o valor do pixel central."
+        },
+        {
+          "id": "d",
+          "text": "Escolhe-se a intensidade mais frequente entre os nove valores."
+        }
+      ]
+    },
+    {
+      "id": "pdi-08",
+      "type": "single_choice",
+      "topic": "Redução de ruído",
+      "difficulty": "intermediária",
+      "prompt": "Uma imagem apresenta ruído sal e pimenta esparso, com pixels isolados muito claros ou muito escuros. Qual filtro 3 × 3 tende a remover melhor esses impulsos sem produzir o borramento típico de uma média?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Filtro de média aritmética."
+        },
+        {
+          "id": "b",
+          "text": "Filtro de realce laplaciano."
+        },
+        {
+          "id": "c",
+          "text": "Filtro de mediana."
+        },
+        {
+          "id": "d",
+          "text": "Filtro de máximo local."
+        }
+      ]
+    },
+    {
+      "id": "pdi-09",
+      "type": "single_choice",
+      "topic": "Detecção de bordas",
+      "difficulty": "intermediária",
+      "prompt": "Em uma região uniforme, o operador Sobel idealmente retorna magnitude próxima de zero. Em qual situação a resposta tende a ser alta?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Quando todos os pixels da vizinhança têm intensidade alta e semelhante."
+        },
+        {
+          "id": "b",
+          "text": "Quando a vizinhança é escura e o contraste global é baixo."
+        },
+        {
+          "id": "c",
+          "text": "Quando o pixel central é igual à média da vizinhança e a região inteira é uniforme."
+        },
+        {
+          "id": "d",
+          "text": "Quando há uma transição espacial forte de intensidades na vizinhança."
+        }
+      ]
+    },
+    {
+      "id": "pdi-10",
+      "type": "single_choice",
+      "topic": "Segmentação de imagens",
+      "difficulty": "básica",
+      "prompt": "Qual é a saída típica de uma segmentação semântica usada para distinguir solo, tronco e copa em fotografias de árvores?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Uma categoria única para classificar toda a fotografia."
+        },
+        {
+          "id": "b",
+          "text": "Uma lista de retângulos que envolvem as plantas detectadas."
+        },
+        {
+          "id": "c",
+          "text": "Um mapa com uma classe atribuída a cada pixel."
+        },
+        {
+          "id": "d",
+          "text": "Um vetor com a frequência dos níveis de cinza da imagem."
+        }
+      ]
+    },
+    {
+      "id": "pdi-11",
+      "type": "single_choice",
+      "topic": "Operações morfológicas",
+      "difficulty": "avançada",
+      "prompt": "Em uma máscara binária, objetos têm valor 1 e o fundo tem valor 0. Qual operação tende a remover elementos claros menores que o elemento estruturante, preservando objetos maiores de forma aproximada?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Fechamento, que aplica dilatação seguida de erosão."
+        },
+        {
+          "id": "b",
+          "text": "Abertura, que aplica erosão seguida de dilatação."
+        },
+        {
+          "id": "c",
+          "text": "Dilatação seguida de uma segunda dilatação com o mesmo elemento."
+        },
+        {
+          "id": "d",
+          "text": "Gradiente morfológico, que subtrai a erosão da dilatação."
+        }
+      ]
+    },
+    {
+      "id": "pdi-12",
+      "type": "single_choice",
+      "topic": "Limiarização",
+      "difficulty": "avançada",
+      "prompt": "Uma página digitalizada possui texto escuro e iluminação desigual, com uma sombra em um canto. Para produzir uma máscara de texto, qual abordagem lida mais diretamente com essa variação da iluminação?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Calcular limiares locais a partir das intensidades em torno de cada pixel."
+        },
+        {
+          "id": "b",
+          "text": "Aplicar o mesmo limiar fixo em toda a página após inverter os níveis de cinza."
+        },
+        {
+          "id": "c",
+          "text": "Selecionar um único limiar pela mediana das intensidades da página."
+        },
+        {
+          "id": "d",
+          "text": "Usar apenas a intensidade máxima global como limiar."
+        }
+      ]
+    },
+    {
+      "id": "pdi-13",
+      "type": "single_choice",
+      "topic": "Detecção facial",
+      "difficulty": "intermediária",
+      "prompt": "Um detector facial retorna uma caixa delimitadora para cada face encontrada. Qual tarefa adicional localiza os cantos da boca e dos olhos dentro dessas caixas?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Classificação da identidade da pessoa."
+        },
+        {
+          "id": "b",
+          "text": "Equalização da intensidade dentro de cada caixa."
+        },
+        {
+          "id": "c",
+          "text": "Rastreamento da caixa delimitadora entre dois quadros."
+        },
+        {
+          "id": "d",
+          "text": "Estimação de pontos de referência faciais."
+        }
+      ]
+    },
+    {
+      "id": "pdi-14",
+      "type": "single_choice",
+      "topic": "Rastreamento ocular",
+      "difficulty": "avançada",
+      "prompt": "Durante o rastreamento com uma webcam, duas pessoas olham para o mesmo ponto da tela com poses de cabeça diferentes. Que estratégia ajuda a estimar o ponto observado de forma mais consistente?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Usar a coordenada horizontal da pupila em pixels sem compensar a pose."
+        },
+        {
+          "id": "b",
+          "text": "Combinar a posição relativa da pupila com a pose da cabeça e calibrar com alvos na tela."
+        },
+        {
+          "id": "c",
+          "text": "Fixar a direção do olhar sempre que a face se deslocar na imagem."
+        },
+        {
+          "id": "d",
+          "text": "Usar apenas a área aparente da pupila no quadro como posição na tela."
+        }
+      ]
+    },
+    {
+      "id": "pdi-15",
+      "type": "single_choice",
+      "topic": "Aplicações de visão computacional",
+      "difficulty": "avançada",
+      "prompt": "Em uma linha de produção, um sistema deve estimar a fração da superfície visível de cada peça coberta por um defeito irregular. Qual saída é mais apropriada para calcular essa fração na imagem?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Máscaras de pixels da peça e do defeito, permitindo comparar suas áreas visíveis."
+        },
+        {
+          "id": "b",
+          "text": "Uma probabilidade global de a peça conter algum defeito."
+        },
+        {
+          "id": "c",
+          "text": "Uma caixa delimitadora ao redor de cada região defeituosa."
+        },
+        {
+          "id": "d",
+          "text": "Um vetor com a posição do centro de cada defeito."
+        }
       ]
     }
   ]
