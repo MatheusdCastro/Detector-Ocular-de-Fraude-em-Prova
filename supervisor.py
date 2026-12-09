@@ -5,7 +5,7 @@ from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QApplication, QListWidget, QWidget
 
 from ocular_ui import Card, State, Workspace, action, heading, video_card
-from supervisor_protocol import DIRECTION_LABELS
+from supervisor_protocol import CALIBRATION_STATES, DIRECTION_LABELS, format_exam_result
 from supervisor_server import SupervisorServer
 
 
@@ -22,6 +22,8 @@ class SupervisorWindow(QWidget):
         self.server.connection_changed.connect(self._update_connection)
         self.server.status_received.connect(self._update_status)
         self.server.frame_received.connect(self._show_frame)
+        self.server.exam_changed.connect(self._update_exam)
+        self.server.result_changed.connect(self._update_result)
 
         self._build_ui()
 
@@ -37,7 +39,18 @@ class SupervisorWindow(QWidget):
         self.connection_label = self.connection_state.value
         self.camera_state = State("Câmera do participante", "Indisponível", "camera")
         self.direction_state = State("Direção do olhar", "Indisponível", "eye")
-        for state in (self.connection_state, self.camera_state, self.direction_state):
+        self.calibration_state = State("Calibração do participante", "Indisponível", "target")
+        self.exam_state = State("Avaliação", "Aguardando preparação", "history")
+        self.release_button = action("Liberar prova", "connection", primary=True)
+        self.release_button.setEnabled(False)
+        self.release_button.clicked.connect(self.server.release_exam)
+        self.exam_state.layout().addWidget(self.release_button)
+        self.result_state = State("Resultado final", "", "target")
+        self.result_state.hide()
+        for state in (
+            self.connection_state, self.camera_state, self.calibration_state,
+            self.direction_state, self.exam_state, self.result_state,
+        ):
             events.body.addWidget(state)
 
         events.body.addWidget(heading("Histórico de eventos", "sectionLabel"))
@@ -57,12 +70,26 @@ class SupervisorWindow(QWidget):
         self._direction = None
         self.video_label.setText("Aguardando estado da câmera" if connected else "Sem vídeo")
         self.direction_state.set_state("Indisponível")
+        self.calibration_state.set_state("Aguardando estado" if connected else "Indisponível")
         self.camera_state.set_state(
             "Aguardando estado" if connected else "Indisponível",
             "progress" if connected else "neutral",
         )
 
-    def _update_status(self, camera_active, direction):
+    def _update_exam(self, label, can_release):
+        self.exam_state.set_state(label, "positive" if can_release or label == "Entregue" else "neutral")
+        self.release_button.setEnabled(can_release)
+
+    def _update_result(self, result):
+        label = format_exam_result(result)
+        self.result_state.setVisible(label is not None)
+        if label is not None:
+            self.result_state.set_state(label, "positive" if label.startswith("Aprovado") else "notice")
+
+    def _update_status(self, camera_active, direction, calibration):
+        self.calibration_state.set_state(
+            CALIBRATION_STATES[calibration], "positive" if calibration == "ready" else "neutral"
+        )
         if not camera_active:
             self.video_label.setText("Câmera desligada")
         elif not self._camera_active:

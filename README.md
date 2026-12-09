@@ -8,10 +8,29 @@ abra dois terminais na pasta do projeto.
 
 1. No primeiro terminal, execute `python supervisor.py` e clique em **Iniciar servidor**.
 2. No segundo terminal, execute `python app.py`. Clique em **Conectar** e em **Ligar câmera**.
-3. A janela do supervisor exibe o vídeo. A aba **Notificações** mostra a direção
-   atual e as últimas 100 mudanças com horário.
+3. No participante, clique em **Calibrar tela** e conclua a calibração. O painel
+   do supervisor mostra o vídeo, a calibração e as últimas 100 mudanças de olhar.
+4. Com o participante conectado, a câmera ligada e a calibração concluída,
+   clique em **Liberar prova** no supervisor.
+5. No participante, clique em **Iniciar avaliação**, marque uma alternativa por
+   questão e clique em **Entregar prova**. O resultado final aparece nas duas telas.
 
 As duas janelas rodam no mesmo computador. O supervisor atende um usuário por
 vez em `ws://127.0.0.1:8765`. A câmera local funciona sem o supervisor e pode
 ser ligada antes de conectar. Se a conexão falhar, verifique se o servidor foi
 iniciado e clique em **Conectar** novamente.
+
+## Avaliação simulada
+
+As questões de alternativa única ficam em `exam_questions.json`, lido pelo
+supervisor a cada liberação. Use IDs únicos por questão e por alternativa.
+O campo `answer_key` associa o ID de cada questão à alternativa correta.
+O supervisor envia as questões ao participante pelo WebSocket e usa o gabarito
+local para corrigir a entrega. Cada questão vale o mesmo. O participante é
+aprovado somente se acertar **mais de 50%** da prova, antes de arredondar o
+percentual exibido.
+
+Durante a prova, uma desconexão, uma falha de câmera ou uma recalibração pausa
+a avaliação. Para retomar, restabeleça o monitoramento com as mesmas janelas
+abertas. As respostas ficam em memória. Para liberar outra tentativa, reinicie
+o servidor pelo painel e conecte o participante novamente.

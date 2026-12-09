@@ -5,7 +5,7 @@ from PySide6.QtCore import QByteArray, QObject, Qt, QUrl, Signal
 from PySide6.QtNetwork import QAbstractSocket
 from PySide6.QtWebSockets import QWebSocket
 
-from supervisor_protocol import VIDEO_SIZE, encode_status
+from supervisor_protocol import VIDEO_SIZE, decode_message, encode_message, encode_status
 
 
 FRAME_INTERVAL = 0.1
@@ -15,11 +15,13 @@ MAX_QUEUED_STATUS_BYTES = 64 * 1024
 
 class SupervisorClient(QObject):
     connection_changed = Signal(bool, str)
+    connected = Signal()
+    message_received = Signal(dict)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._socket = None
-        self._status = (False, None)
+        self._status = (False, None, "pending")
         self._sent_status = None
         self._next_frame_at = 0
 
@@ -42,6 +44,9 @@ class SupervisorClient(QObject):
         )
         socket.errorOccurred.connect(lambda _error: self._on_error(socket))
         socket.bytesWritten.connect(self._flush_status)
+        socket.textMessageReceived.connect(
+            lambda message: self._receive_message(socket, message)
+        )
         self.connection_changed.emit(True, "Conectando ao supervisor…")
         socket.open(url)
 
@@ -50,8 +55,27 @@ class SupervisorClient(QObject):
             self._close_socket("Desconectado do supervisor.")
 
     def set_status(self, camera_active, direction=None):
-        self._status = (camera_active, direction)
+        self._status = (camera_active, direction, self._status[2])
         self._flush_status()
+
+    def set_calibration(self, calibration):
+        self._status = (*self._status[:2], calibration)
+        self._flush_status()
+
+    def is_connected(self):
+        return (
+            self._socket is not None
+            and self._socket.state() == QAbstractSocket.SocketState.ConnectedState
+        )
+
+    def send_message(self, message_type, **fields):
+        if not self.is_connected():
+            return False
+        return self._socket.sendTextMessage(encode_message(message_type, **fields)) > 0
+
+    def _receive_message(self, socket, raw_message):
+        if socket is self._socket:
+            self.message_received.emit(decode_message(raw_message))
 
     def publish_frame(self, frame, direction):
         socket = self._socket
@@ -91,6 +115,7 @@ class SupervisorClient(QObject):
             self._next_frame_at = 0
             self._flush_status()
             self.connection_changed.emit(True, "Conectado ao supervisor.")
+            self.connected.emit()
 
     def _on_disconnected(self, socket):
         if socket is self._socket:

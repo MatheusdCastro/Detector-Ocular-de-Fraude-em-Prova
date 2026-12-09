@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from exam_ui import ExamCard
 from gaze_tracking.gaze_tracking import GazeTracking
 from ocular_ui import Card, State, Workspace, action, video_card
 from screen_calibration import CalibrationOverlay
@@ -33,6 +34,7 @@ class App(QWidget):
         self.gaze = None  # criado apenas ao ligar a câmera (carrega o modelo dlib)
         self.capture = None
         self.running = False
+        self._calibration = "pending"
 
         self.timer = QTimer(self)
         self.timer.setInterval(FRAME_INTERVAL_MS)
@@ -76,6 +78,8 @@ class App(QWidget):
         for control in (address_label, self.supervisor_address, self.connection_button):
             self.connection_state.layout().addWidget(control)
 
+        self.exam = ExamCard(self.supervisor)
+        monitor.body.insertWidget(0, self.exam)
         monitor.body.addStretch()
         self.workspace.set_panels(camera, monitor)
 
@@ -117,6 +121,7 @@ class App(QWidget):
         self.camera_button.setText("Desligar câmera")
         self.camera_state.set_state("Ligada", "positive")
         self.supervisor.set_status(True)
+        self._update_exam_monitoring()
         self.timer.start()
 
     def stop_camera(self):
@@ -131,6 +136,7 @@ class App(QWidget):
         self.gaze_state.set_state("Aguardando câmera")
         self.camera_button.setText("Ligar câmera")
         self.supervisor.set_status(False)
+        self._update_exam_monitoring()
         self._off_screen_since = None
 
     def _update_frame(self):
@@ -207,6 +213,9 @@ class App(QWidget):
         return "on_screen", description
 
     # ----------------------------------------------------------- calibração
+    def _update_exam_monitoring(self):
+        self.exam.set_monitoring(self.running and self._calibration == "ready")
+
     def start_screen_calibration(self):
         """Abre a tela de calibração fullscreen com pontos de referência."""
         if self.gaze is None:
@@ -241,11 +250,14 @@ class App(QWidget):
         self._prior_calibration_text = self.calibration_state.value.text()
         self._prior_calibration_tone = self.calibration_state.value.property("tone")
         self.calibration_state.set_state("Em andamento", "progress")
+        self.supervisor.set_calibration("running")
+        self._update_exam_monitoring()
         overlay.start()
 
     def _on_calibration_done(self, data):
         """Aplica os resultados da calibração ao GazeTracking."""
         if data is not None:
+            self._calibration = "ready"
             # Offsets do centro (corrige o ponto zero) e limiares das bordas da tela
             self.gaze.apply_screen_calibration(
                 data["offsets"], data["thresholds"], data["pupil_limits"]
@@ -284,6 +296,8 @@ class App(QWidget):
             self.capture = None
 
         self._calibration_overlay = None
+        self.supervisor.set_calibration(self._calibration)
+        self._update_exam_monitoring()
 
     # ------------------------------------------------------------- encerrar
     def closeEvent(self, event):
