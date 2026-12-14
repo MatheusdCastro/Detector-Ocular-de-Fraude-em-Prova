@@ -36,6 +36,7 @@ class App(QWidget):
         self.capture = None
         self.running = False
         self._calibration = "pending"
+        self._calibration_overlay = None
 
         self.timer = QTimer(self)
         self.timer.setInterval(FRAME_INTERVAL_MS)
@@ -86,6 +87,7 @@ class App(QWidget):
             self.connection_state.layout().addWidget(control)
 
         self.exam = ExamCard(self.supervisor)
+        self.layout().addWidget(self.exam.behavior_notice)
         self.exam_sidebar = QWidget(self)
         sidebar = QVBoxLayout(self.exam_sidebar)
         sidebar.setContentsMargins(0, 0, 0, 0)
@@ -94,6 +96,7 @@ class App(QWidget):
         sidebar.addWidget(self.exam.exam_tools)
         self.exam_sidebar.hide()
         self.exam.stage_changed.connect(self._update_exam_layout)
+        self.exam.stage_changed.connect(self._sample_exam_availability)
         self.exam.question_changed.connect(self._schedule_question_scroll)
         self.exam.tools_button.clicked.connect(self._reveal_exam_tools)
         self.workspace.column_layout_changed.connect(self._update_exam_tools_layout)
@@ -183,6 +186,8 @@ class App(QWidget):
         elif message.startswith(("Erro", "Endereço")):
             tone = "notice"
         self.connection_state.set_state(message, tone)
+        if tone == "positive":
+            self._sample_exam_availability()
         self._place_connection_controls()
         if not connecting_or_connected and self._exam_layout_active:
             QTimer.singleShot(0, self, self._reveal_connection)
@@ -240,6 +245,7 @@ class App(QWidget):
             return
 
         self.gaze.refresh(frame)
+        self._sample_exam_gaze()
         annotated = self.gaze.annotated_frame()
         direction, description = self._gaze_status()
         tone = "notice" if direction in ("not_detected", "off_screen") else "neutral"
@@ -304,9 +310,37 @@ class App(QWidget):
         # Ainda dentro da tolerância: continua publicado como dentro da tela.
         return "on_screen", description
 
+    def _sample_exam_gaze(self):
+        if self.exam.phase != "started":
+            return
+        if not self.gaze.screen_calibrated:
+            self.exam.sample_monitoring("uncalibrated")
+        elif self.gaze.is_blinking():
+            self.exam.sample_monitoring("blinking")
+        elif self.gaze.landmarks is None:
+            self.exam.sample_monitoring("no_face")
+        else:
+            region = self.gaze.gaze_region()
+            if region is None:
+                self.exam.sample_monitoring("tracking_lost")
+            elif self.gaze.on_screen():
+                self.exam.sample_monitoring("inside")
+            else:
+                direction = "_".join(axis for axis in region if axis != "center")
+                self.exam.sample_monitoring("outside", direction)
+
     # ----------------------------------------------------------- calibração
     def _update_exam_monitoring(self):
         self.exam.set_monitoring(self.running and self._calibration == "ready")
+        self._sample_exam_availability()
+
+    def _sample_exam_availability(self):
+        if self._calibration_overlay is not None:
+            self.exam.sample_monitoring("calibrating")
+        elif not self.running:
+            self.exam.sample_monitoring("camera_off")
+        elif self._calibration != "ready":
+            self.exam.sample_monitoring("uncalibrated")
         self._update_monitor_summary()
 
     def start_screen_calibration(self):

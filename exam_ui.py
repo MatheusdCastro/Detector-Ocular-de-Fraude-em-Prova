@@ -1,4 +1,6 @@
-from PySide6.QtCore import Qt, Signal
+from time import monotonic, time
+
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QButtonGroup,
     QGridLayout,
@@ -12,6 +14,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from monitoring import Monitor, WARNINGS
 from ocular_ui import Card, State, action, answer_counts
 from supervisor_protocol import EXAM_DEV_MODE_NOTICE, EXAM_PASS_RULE, format_exam_result, valid_exam
 
@@ -71,9 +74,18 @@ class ExamCard(Card):
         self.question_buttons = []
         self.current_question = 0
         self.result = None
+        self._monitor = None
+        self._monitoring_sent = 0
+        self._monitoring_attached = False
+        self._submitting = False
 
         self.status = State("Situação da prova", "Aguardando liberação do supervisor", "history")
         self.body.addWidget(self.status)
+        self.behavior_notice = text_label("", "behaviorNotice")
+        self.behavior_notice.hide()
+        self._monitor_watchdog = QTimer(self)
+        self._monitor_watchdog.setInterval(250)
+        self._monitor_watchdog.timeout.connect(self._check_tracking_gap)
         self._build_introduction()
         self._build_question_view()
         self._build_exam_tools()
@@ -163,6 +175,10 @@ class ExamCard(Card):
     def _connection_changed(self, connecting_or_connected, _message):
         if not connecting_or_connected:
             self.waiting = False
+            self._submitting = False
+            self._monitoring_sent = 0
+            self._monitoring_attached = False
+            self.sample_monitoring("paused")
         self._refresh()
 
     def _resume(self):
@@ -171,6 +187,50 @@ class ExamCard(Card):
 
     def _ready(self):
         return self.supervisor.is_connected() and (self.exam_dev_mode or self.monitoring)
+
+    def sample_monitoring(self, state, direction=None):
+        if self._monitor is None or self._submitting:
+            return
+        if not self.supervisor.is_connected():
+            state, direction = "paused", None
+        self._monitor.observe(monotonic(), state, direction)
+        level = self._monitor.warning
+        text = WARNINGS.get(level, "")
+        if self.behavior_notice.text() != text:
+            self.behavior_notice.setText(text)
+        self.behavior_notice.setVisible(level is not None)
+        self._publish_monitoring()
+
+    def _check_tracking_gap(self):
+        monitor = self._monitor
+        if (
+            monitor is not None and monitor.state in ("inside", "outside", "blinking", "no_face")
+            and monotonic() - monitor.start - monitor.last > monitor.config.max_sample_gap
+        ):
+            self.sample_monitoring("tracking_lost")
+
+    def _publish_monitoring(self):
+        monitor = self._monitor
+        if (
+            monitor is None or not self._monitoring_attached
+            or len(monitor.events) == self._monitoring_sent
+        ):
+            return
+        snapshot = monitor.snapshot(monotonic())
+        snapshot["events"] = snapshot["events"][self._monitoring_sent:]
+        if self.supervisor.send_message(
+            "exam_monitoring", attempt_id=self.attempt_id, offset=self._monitoring_sent,
+            monitoring=snapshot,
+        ):
+            self._monitoring_sent = len(monitor.events)
+
+    def _stop_monitoring(self):
+        self._monitor_watchdog.stop()
+        self._monitor = None
+        self._monitoring_sent = 0
+        self._monitoring_attached = False
+        self._submitting = False
+        self.behavior_notice.hide()
 
     def _answers(self):
         return {
@@ -266,7 +326,11 @@ class ExamCard(Card):
             choice == QMessageBox.StandardButton.Yes and self.attempt_id == attempt_id
             and self.submit_button.isEnabled()
         ):
-            self._send("exam_submitted", answers=answers)
+            report = self._monitor.snapshot(monotonic(), final=True) if self._monitor else None
+            self._send("exam_submitted", answers=answers, monitoring=report)
+            self._submitting = self.waiting
+            if self._submitting:
+                self.behavior_notice.hide()
 
     def _receive(self, message):
         kind = message.get("type")
@@ -278,6 +342,7 @@ class ExamCard(Card):
             if not isinstance(attempt_id, str) or not attempt_id or not valid_exam(exam):
                 return
             if attempt_id != self.attempt_id:
+                self._stop_monitoring()
                 self.attempt_id = attempt_id
                 self.exam_dev_mode = message.get("exam_dev_mode") is True
                 self.phase = "released"
@@ -292,16 +357,19 @@ class ExamCard(Card):
             if self.phase != "started":
                 return
             if format_exam_result(result) is None or result["total"] != len(self.groups):
+                self._submitting = False
                 if self.waiting:
                     self.delivery_error = True
                     self.waiting = False
                     self._refresh()
                 return
             self.result = result
+            self._stop_monitoring()
             self.phase = "submitted"
             self.waiting = False
             self.delivery_error = False
         elif kind == "exam_unavailable":
+            self._stop_monitoring()
             self.phase = "unavailable"
             self.attempt_id = None
             self.exam_dev_mode = False
@@ -319,6 +387,13 @@ class ExamCard(Card):
                 return
             self.phase = phase
             self.waiting = False
+            self._submitting = False
+            if phase == "started":
+                self._monitoring_attached = True
+                if self._monitor is None:
+                    self._monitor = Monitor(monotonic(), time())
+                    self._monitor_watchdog.start()
+            self._publish_monitoring()
             self.delivery_error = False
         else:
             return
