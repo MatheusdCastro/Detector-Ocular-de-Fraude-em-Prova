@@ -5,6 +5,7 @@ from PySide6.QtCore import QTime, Qt
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QApplication, QLabel, QListWidget, QProgressBar, QVBoxLayout, QWidget
 
+from monitoring_ui import MonitoringHistory, MonitoringReport
 from ocular_ui import Card, State, Workspace, action, answer_counts, heading, video_card
 from supervisor_protocol import (
     CALIBRATION_STATES,
@@ -34,6 +35,8 @@ class SupervisorWindow(QWidget):
         self.server.result_changed.connect(self._update_result)
 
         self._build_ui(exam_dev_mode)
+        self.server.monitoring_changed.connect(self._update_monitoring)
+        self.server.monitoring_finished.connect(self._add_monitoring_report)
 
     def _build_ui(self, exam_dev_mode):
         self.workspace = Workspace(self, "Painel de supervisão", "Supervisor")
@@ -63,7 +66,7 @@ class SupervisorWindow(QWidget):
         self.release_button.clicked.connect(self.server.release_exam)
         self.exam_state.layout().addWidget(self.release_button)
         self.prepare_button = action("Preparar nova tentativa", "history")
-        self.prepare_button.setToolTip("Limpa o resultado e os eventos da tentativa concluída.")
+        self.prepare_button.setToolTip("Reinicia os indicadores para uma nova prova. Os relatórios continuam disponíveis.")
         self.prepare_button.clicked.connect(self.server.prepare_next_exam)
         self.prepare_button.hide()
         self.exam_state.layout().addWidget(self.prepare_button)
@@ -76,9 +79,12 @@ class SupervisorWindow(QWidget):
         self.delivery_state = State("Entrega", "", "connection")
         self.result_state = State("Resultado acadêmico", "", "target")
         self.result_state.hide()
+        self.report_button = action("Ver relatórios de monitoramento", "history")
+        self.report_button.hide()
+        self.report_button.clicked.connect(self._show_monitoring_report)
         for widget in (
             self.exam_state, self.exam_counts, self.exam_progress,
-            self.exam_mode_notice, self.delivery_state, self.result_state,
+            self.exam_mode_notice, self.delivery_state, self.result_state, self.report_button,
         ):
             assessment.body.addWidget(widget)
         for state in (
@@ -92,6 +98,9 @@ class SupervisorWindow(QWidget):
         self.history.setAccessibleName("Histórico de eventos")
         self.history.setMinimumHeight(120)
         events.body.addWidget(self.history, 1)
+        self.monitoring_history = MonitoringHistory()
+        self.monitoring_history.hide()
+        events.body.addWidget(self.monitoring_history, 1)
         self._update_exam_progress(0, 0, False)
         side = QWidget()
         side_layout = QVBoxLayout(side)
@@ -99,8 +108,23 @@ class SupervisorWindow(QWidget):
         side_layout.setSpacing(12)
         side_layout.addWidget(assessment)
         side_layout.addWidget(events)
+        self.monitoring_report = MonitoringReport()
+        side_layout.addWidget(self.monitoring_report)
         self.workspace.set_panels(video, side, align_top=True)
         self._update_video_summary()
+
+    def _add_monitoring_report(self, attempt_id, title, report):
+        self.monitoring_report.add_report(attempt_id, title, report)
+        self.report_button.show()
+
+    def _show_monitoring_report(self):
+        self.workspace.ensureWidgetVisible(self.monitoring_report.attempts, 0, 24)
+        self.monitoring_report.attempts.setFocus()
+
+    def _update_monitoring(self, report):
+        self.history.setVisible(report is None)
+        self.monitoring_history.setVisible(report is not None)
+        self.monitoring_history.show_events(report, live=True)
 
     def _update_video_layout(self, wide):
         self.video_label.set_compact(not wide, maximum_height=165)

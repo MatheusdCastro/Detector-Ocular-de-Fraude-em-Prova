@@ -6,6 +6,7 @@ from PySide6.QtCore import QByteArray, QObject, Signal, Slot
 from PySide6.QtNetwork import QHostAddress
 from PySide6.QtWebSockets import QWebSocketProtocol, QWebSocketServer
 
+from monitoring import read_monitoring
 from supervisor_protocol import (
     SUPERVISOR_HOST,
     SUPERVISOR_PORT,
@@ -26,6 +27,8 @@ class SupervisorServer(QObject):
     exam_changed = Signal(str, bool)
     exam_progress_changed = Signal(int, int, bool)
     result_changed = Signal(object)
+    monitoring_changed = Signal(object)
+    monitoring_finished = Signal(str, str, object)
     frame_received = Signal(QByteArray)
 
     def __init__(self, parent=None, *, exam_dev_mode=False):
@@ -144,6 +147,7 @@ class SupervisorServer(QObject):
     def _clear_exam(self):
         self._attempt = None
         self._attached = False
+        self.monitoring_changed.emit(None)
         self.result_changed.emit(None)
         self.exam_progress_changed.emit(0, 0, False)
 
@@ -185,6 +189,7 @@ class SupervisorServer(QObject):
             "answered_count": 0,
             "answers": None,
             "result": None,
+            "monitoring": None,
         }
         self.exam_progress_changed.emit(0, len(exam["questions"]), False)
         self._update_exam()
@@ -222,6 +227,10 @@ class SupervisorServer(QObject):
         elif kind == "exam_started":
             if attempt["state"] == "received" and self._monitoring_permits_exam():
                 attempt["state"] = "started"
+        elif kind == "exam_monitoring":
+            if attempt["state"] == "started":
+                self._receive_monitoring(attempt, message)
+            return
         elif kind == "exam_progress":
             self._receive_exam_progress(attempt, message.get("answered"))
             return
@@ -241,6 +250,16 @@ class SupervisorServer(QObject):
                 attempt["answered_count"] = result["total"]
                 self.exam_progress_changed.emit(result["total"], result["total"], True)
                 self.result_changed.emit(result)
+                report = read_monitoring(message.get("monitoring"))
+                prefix = attempt["monitoring"]
+                if report is not None and prefix is not None and (
+                    report["started_at"] != prefix["started_at"]
+                    or report["events"][:len(prefix["events"])] != prefix["events"]
+                ):
+                    report = None
+                if report is not None:
+                    self.monitoring_changed.emit(report)
+                self.monitoring_finished.emit(attempt_id, attempt["exam"]["title"], report)
         else:
             return
 
@@ -249,6 +268,25 @@ class SupervisorServer(QObject):
         else:
             self._send("exam_state", attempt_id=attempt_id, state=attempt["state"])
         self._update_exam()
+
+    def _receive_monitoring(self, attempt, message):
+        chunk, offset = message.get("monitoring"), message.get("offset")
+        if not isinstance(chunk, dict) or not isinstance(chunk.get("events"), list):
+            return
+        previous = attempt["monitoring"]
+        events = previous["events"] if previous is not None else []
+        if type(offset) is not int or offset not in (0, len(events)):
+            return
+        snapshot = read_monitoring({**chunk, "events": events[:offset] + chunk["events"]}, final=False)
+        if snapshot is None:
+            return
+        if previous is not None and (
+            snapshot["started_at"] != previous["started_at"]
+            or snapshot["events"][:len(events)] != events
+        ):
+            return
+        attempt["monitoring"] = snapshot
+        self.monitoring_changed.emit(snapshot)
 
     def _receive_exam_progress(self, attempt, answered):
         total = len(attempt["exam"]["questions"])

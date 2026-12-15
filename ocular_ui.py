@@ -25,6 +25,10 @@ QLabel#pageTitle { font-size: 30px; font-weight: 700; }
 QLabel#sectionTitle { font-size: 17px; font-weight: 700; }
 QLabel#examTitle { font-size: 24px; font-weight: 700; }
 QLabel#examPrompt { font-size: 19px; font-weight: 600; }
+QLabel#behaviorNotice {
+    color: #f0c487; background: #302b26; border: 1px solid #695137;
+    border-radius: 8px; padding: 9px 12px; font-size: 13px;
+}
 QLabel#examMeta { color: #b7c9df; font-size: 13px; }
 QLabel#examQuestionNumber { color: #b7c9df; font-size: 13px; border: 1px solid transparent; }
 QLabel#examQuestionNumber:focus { border-color: #92bfff; border-radius: 4px; }
@@ -46,7 +50,7 @@ QPushButton[primary="true"] { background: #225cbd; border-color: #3776d4; }
 QPushButton[primary="true"]:hover { background: #286bd6; }
 QPushButton[primary="true"]:pressed { background: #1c4e9e; }
 QPushButton:disabled { background: #1c2838; color: #9aa9bd; border-color: #344257; }
-QPushButton:focus, QLineEdit:focus, QListWidget:focus { border: 1px solid #92bfff; }
+QPushButton:focus, QLineEdit:focus, QListWidget:focus, QComboBox:focus { border: 1px solid #92bfff; }
 QPushButton#examOption { text-align: left; background: #202e41; }
 QPushButton#examOption:hover { background: #293e59; }
 QPushButton#examOption:checked { background: #203e56; border: 2px solid #75dfbf; }
@@ -60,7 +64,7 @@ QProgressBar { background: #121d2c; border: 1px solid #3c506d; border-radius: 7p
     text-align: center; min-height: 18px; }
 QProgressBar::chunk { background: #225cbd; border-radius: 6px; }
 QMessageBox { background: #192536; }
-QLineEdit, QListWidget {
+QLineEdit, QListWidget, QComboBox, QComboBox QAbstractItemView {
     background: #121d2c; border: 1px solid #384b65; border-radius: 8px;
     padding: 8px; selection-background-color: #225cbd;
 }
