@@ -23,6 +23,7 @@ class Eye:
         self.center = None
         self.pupil = None
         self.landmark_points = None
+        self.steps = {}
 
         self._analyze(original_frame, landmarks, side, calibration)
 
@@ -80,6 +81,11 @@ class Eye:
 
         self.frame = eye
         self.origin = (min_x, min_y)
+        self.steps = {
+            "01_crop": crop,
+            "02_clahe": enhanced,
+            "03_masked": eye,
+        }
 
         height, width = self.frame.shape[:2]
         self.center = (width / 2, height / 2)

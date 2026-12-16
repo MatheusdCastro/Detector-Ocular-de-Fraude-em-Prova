@@ -35,6 +35,7 @@ class Pupil:
         self.valid = False
         self.area_ratio = None
         self.circularity = None
+        self.steps = {}
 
         self.detect_iris(eye_frame)
 
@@ -48,13 +49,20 @@ class Pupil:
         return round(min(1.0, self.circularity * area_score), 3)
     
     @staticmethod
+    def preprocess_steps(eye_frame):
+        """Aplica filtro bilateral e erosão morfológica, retornando cada etapa."""
+        kernel = np.ones((3, 3), np.uint8)
+        bilateral = cv2.bilateralFilter(eye_frame, 10, 15, 15)
+        eroded = cv2.erode(bilateral, kernel, iterations=3)
+        return bilateral, eroded
+
+    @staticmethod
     def preprocess(eye_frame):
         """Suaviza e erode o recorte do olho antes da binarização.
         Separado de image_processing para a calibração poder pré-processar
         uma vez e testar vários limiares."""
-        kernel = np.ones((3, 3), np.uint8)
-        new_frame = cv2.bilateralFilter(eye_frame, 10, 15, 15)
-        return cv2.erode(new_frame, kernel, iterations=3)
+        _, eroded = Pupil.preprocess_steps(eye_frame)
+        return eroded
 
     @staticmethod
     def image_processing(eye_frame, threshold):
@@ -77,7 +85,8 @@ class Pupil:
         Arguments:
             eye_frame (numpy.ndarray): Frame containing an eye and nothing else
         """
-        self.iris_frame = self.image_processing(eye_frame, self.threshold)
+        bilateral, eroded = self.preprocess_steps(eye_frame)
+        self.iris_frame = cv2.threshold(eroded, self.threshold, 255, cv2.THRESH_BINARY)[1]
 
         self.x = None
         self.y = None
@@ -89,6 +98,7 @@ class Pupil:
         best = None
         best_score = 0.0
         contours, _ = cv2.findContours(self.iris_frame, cv2.RETR_TREE, cv2.CHAIN_APPROX_NONE)[-2:]
+        accepted = []
 
         for contour in contours:
             # Área relativa
@@ -105,22 +115,33 @@ class Pupil:
             if circularity < self.lim_circ:
                 continue
 
+            accepted.append(contour)
             # Encontrar o candidato com maior área x circularidade
             score = area * circularity
             if score > best_score:
                 best_score = score
                 best = (contour, area_ratio, circularity)
 
-        if best is None:
-            return 
-            
-        contour, area_ratio, circularity = best
-        moments = cv2.moments(contour)
-        if moments['m00'] == 0:
-            return
+        contours_vis = cv2.cvtColor(eye_frame, cv2.COLOR_GRAY2BGR)
+        cv2.drawContours(contours_vis, contours, -1, (180, 180, 0), 1)
+        cv2.drawContours(contours_vis, accepted, -1, (0, 200, 255), 1)
 
-        self.x = int(moments['m10'] / moments['m00'])
-        self.y = int(moments['m01'] / moments['m00'])
-        self.area_ratio = area_ratio
-        self.circularity = circularity
-        self.valid = True
+        if best is not None:
+            contour, area_ratio, circularity = best
+            moments = cv2.moments(contour)
+            if moments['m00'] != 0:
+                self.x = int(moments['m10'] / moments['m00'])
+                self.y = int(moments['m01'] / moments['m00'])
+                self.area_ratio = area_ratio
+                self.circularity = circularity
+                self.valid = True
+                cv2.drawContours(contours_vis, [contour], -1, (0, 255, 0), 1)
+                cv2.drawMarker(contours_vis, (self.x, self.y), (0, 0, 255),
+                               markerType=cv2.MARKER_CROSS, markerSize=6, thickness=1)
+
+        self.steps = {
+            "04_bilateral": bilateral,
+            "05_erode": eroded,
+            "06_threshold": self.iris_frame,
+            "07_contours_result": contours_vis,
+        }

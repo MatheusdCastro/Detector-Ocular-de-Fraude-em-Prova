@@ -312,3 +312,53 @@ class GazeTracking:
                 cv2.circle(frame, (part.x, part.y), 2, (0, 0, 255), -1)
 
         return frame
+
+    def save_segmentation_steps(self, output_dir="debug_segmentacao", scale=4):
+        """Salva as imagens resultantes de cada etapa da segmentação dos olhos.
+
+        Etapas salvas por olho (left / right):
+            01_crop, 02_clahe, 03_masked, 04_bilateral, 05_erode,
+            06_threshold, 07_contours_result.
+
+        Arguments:
+            output_dir (str | Path): Pasta de destino das imagens
+            scale (int): Fator de ampliação com INTER_NEAREST (útil para
+                visualizar recortes pequenos em relatórios). Use 1 para tamanho original.
+
+        Returns:
+            list[str]: Caminhos dos arquivos salvos
+        """
+        out = Path(output_dir)
+        out.mkdir(parents=True, exist_ok=True)
+        saved = []
+
+        if self.frame is not None:
+            frame_path = out / "00_frame_anotado.png"
+            can_annotate = (
+                not self.pupils_located
+                or (self.pupil_left_coords() is not None and self.pupil_right_coords() is not None)
+            )
+            frame_img = self.annotated_frame() if can_annotate else self.frame
+            cv2.imwrite(str(frame_path), frame_img)
+            saved.append(str(frame_path))
+
+        for side_name, eye in (("left", self.eye_left), ("right", self.eye_right)):
+            if eye is None:
+                continue
+            steps = dict(eye.steps)
+            if eye.pupil is not None:
+                steps.update(eye.pupil.steps)
+
+            for step_name, img in steps.items():
+                if img is None or img.size == 0:
+                    continue
+                out_img = img
+                if scale > 1:
+                    out_img = cv2.resize(
+                        img, None, fx=scale, fy=scale, interpolation=cv2.INTER_NEAREST
+                    )
+                path = out / f"{side_name}_{step_name}.png"
+                cv2.imwrite(str(path), out_img)
+                saved.append(str(path))
+
+        return saved
